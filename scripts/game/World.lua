@@ -31,6 +31,8 @@ World.checkoutT = 0
 World.checkoutNeed = 1
 World.brewT = 0
 World.brewNeed = 1
+World.brewDrink = nil         -- 正在榨的果汁 id（果汁机动画用）
+World.dingT = 99              -- 距上次出杯的时间
 World.tapMark = { c = 0, r = 0, t = 99 }
 World.hint = "move"
 World.hintTarget = { kind = nil, idx = 0 }
@@ -43,9 +45,9 @@ local menuBuf = {}
 -- 提示文案（固定字符串，避免每帧拼接）
 World.HINTS = {
     move    = "点击地面移动",
-    deliver = "把饮品送给顾客",
+    deliver = "把果汁送给顾客",
     queue   = "收银台有人排队",
-    brew    = "去吧台做饮品",
+    brew    = "去果汁机榨汁",
     stock   = "点书架上架新书",
     empty   = "书卖光了 去开盲盒",
     closing = "打烊中…",
@@ -81,6 +83,32 @@ end
 local FLOAT_POOL = 24
 for i = 1, FLOAT_POOL do
     World.floats[i] = { active = false, x = 0, y = 0, t = 0, text = "", color = "gold" }
+end
+
+-- ---------------------------------------------------------------- 特效事件（SceneView 每帧取走）
+-- kind: enter / coin / heart / angry / ding / deliver / stock / confused
+local EVENT_POOL = 32
+World.events = {}
+World.eventHead, World.eventTail = 1, 1
+for i = 1, EVENT_POOL do
+    World.events[i] = { kind = "", x = 0, y = 0, n = 0 }
+end
+
+function World.Emit(kind, x, y, n)
+    local e = World.events[World.eventTail]
+    e.kind, e.x, e.y, e.n = kind, x, y, n or 0
+    World.eventTail = World.eventTail % EVENT_POOL + 1
+    if World.eventTail == World.eventHead then
+        World.eventHead = World.eventHead % EVENT_POOL + 1
+    end
+end
+
+-- 取下一条事件（没有则返回 nil）
+function World.PollEvent()
+    if World.eventHead == World.eventTail then return nil end
+    local e = World.events[World.eventHead]
+    World.eventHead = World.eventHead % EVENT_POOL + 1
+    return e
 end
 
 function World.AddFloat(x, y, text, color)
@@ -188,6 +216,8 @@ function World.Reset()
     World.closeT = 0
     World.checkoutT = 0
     World.brewT = 0
+    World.brewDrink = nil
+    World.dingT = 99
     World.paused = false
 end
 
@@ -385,12 +415,15 @@ local function Leave(cust, mood)
         cust.book = nil
     end
     if mood == "angry" then
+        print(string.format("[World] 顾客#%d 生气离开（%s）", cust.uid, cust.state))
         SetBubble(cust, "angry", 0)
         State.AddRep(Config.REP_ANGRY)
         State.CountServed(false)
         World.AddFloat(cust.x, cust.y - 1.2, "口碑" .. Config.REP_ANGRY, "red")
+        World.Emit("angry", cust.x, cust.y)
     elseif mood == "happy" then
         SetBubble(cust, "heart", 0)
+        World.Emit("heart", cust.x, cust.y)
     end
     cust.state = "toDoor"
     local d = Map.Nearest(Map.door, cust.c, cust.r)
@@ -448,6 +481,7 @@ local function Spawn()
         Leave(cust)
     end
     World.customers[#World.customers + 1] = cust
+    World.Emit("enter", door[1] + 0.5, door[2] + 0.5)
     print(string.format("[World] 顾客#%d %s 意图=%s 书架=%s", cust.uid, cust.type.name, cust.intent, tostring(i)))
 end
 World.Spawn = Spawn
@@ -470,6 +504,7 @@ local function UpdateCustomer(cust, dt)
                 cust.state = "confused"
                 cust.timer = Config.CONFUSED_TIME
                 SetBubble(cust, "confused")
+                World.Emit("confused", cust.x, cust.y)
                 return
             end
             World.reserved[cust.shelf][cust.slot] = nil
@@ -497,6 +532,7 @@ local function UpdateCustomer(cust, dt)
     elseif st == "confused" then
         cust.timer = cust.timer - dt
         if cust.timer <= 0 then
+            print(string.format("[World] 顾客#%d 没找到书离开", cust.uid))
             State.AddRep(Config.REP_NO_BOOK)
             State.CountServed(false)
             World.AddFloat(cust.x, cust.y - 1.2, "口碑" .. Config.REP_NO_BOOK, "red")
@@ -544,6 +580,7 @@ local function UpdateCustomer(cust, dt)
                     text = "+" .. (got + paid)
                 end
                 World.AddFloat(cust.x, cust.y - 1.2, text, "gold")
+                World.Emit("coin", cust.x, cust.y - 0.6, 3)
                 State.AddRep(Config.REP_SERVED)
                 State.CountServed(true)
                 Leave(cust, "happy")
@@ -593,6 +630,7 @@ local function UpdateCheckout(dt)
         local got = State.RentBook(head.book)
         World.AddFloat(fx, fy, "+" .. got, "blue")
     end
+    World.Emit("coin", fx, fy, head.intent == "buy" and 6 or 3)
     head.book = nil
     State.AddRep(Config.REP_SERVED)
     State.CountServed(true)
@@ -611,16 +649,20 @@ end
 
 local function UpdateBar(dt)
     local p = World.player
+    World.dingT = World.dingT + dt
     if p.carry or not PlayerAt(Map.bar.staff) then
         World.brewT = 0
+        World.brewDrink = nil
         return
     end
     local order = World.orders[1]
     if not order then
         World.brewT = 0
+        World.brewDrink = nil
         return
     end
     local drink = Config.DRINKS[order.drink]
+    World.brewDrink = order.drink
     World.brewNeed = drink.brew * State.SpeedMult()
     World.brewT = World.brewT + dt
     if World.brewT >= World.brewNeed then
@@ -630,6 +672,9 @@ local function UpdateBar(dt)
         p.carry = order.drink
         p.carryFor = order
         p.carryUid = order.uid
+        World.brewDrink = nil
+        World.dingT = 0
+        World.Emit("ding", Map.bar.c + 1.45, Map.bar.r - 0.7, order.drink)
     end
 end
 
@@ -648,7 +693,7 @@ local function UpdateDelivery()
             cust = other
         else
             p.carry, p.carryFor = nil, nil
-            Toast("顾客走了，饮品浪费了")
+            Toast("顾客走了 果汁浪费了")
             return
         end
     end
@@ -658,6 +703,8 @@ local function UpdateDelivery()
         local got = State.Earn(drink.price, "drink")
         State.data.stats.drinks = State.data.stats.drinks + 1
         World.AddFloat(cust.x, cust.y - 1.2, "+" .. got, "gold")
+        World.Emit("deliver", cust.x, cust.y, p.carry)
+        World.Emit("coin", cust.x, cust.y - 0.6, 3)
         cust.drinkServed = true
         cust.timer = RandRange(Config.READ_TIME)
         SetBubble(cust, nil)

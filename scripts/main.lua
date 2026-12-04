@@ -1,54 +1,141 @@
 -- ============================================================================
--- 书店模拟器 (Bookstore Simulator)
--- 空项目入口：竖屏 UI 已就绪，等待填充玩法
+-- 拾页书店 · 像素风书店经营 Demo
+--   开盲盒进书 → 上架 → 顾客买书 / 借书 / 坐下看书点果汁 → 收钱 → 再开盲盒、升级店面
+--   场景：2D 俯视书店（10×14 格），点地面走路，靠近收银台/果汁机/顾客自动干活
+--   像素风：UI 基准像素 = 美术像素（整数倍放大），场景 1 世界像素 = 4 基准像素
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
+local Config = require("game/Config")
+local State = require("game/State")
+local World = require("game/World")
+local Save = require("game/Save")
+local Pix = require("render/Pix")
+local SceneView = require("render/SceneView")
+local Hud = require("ui/Hud")
 
 local CONFIG = {
-    Title = "书店模拟器",
-    Subtitle = "项目已就绪",
+    Title = "拾页书店",
+    DesignWidth = 360,
+    DesignHeight = 640,
 }
 
-local uiRoot_ = nil
+local pixScale_ = 3
+---@type Widget|nil
+local scene_ = nil
+
+-- ============================================================================
+-- 生命周期
+-- ============================================================================
 
 function Start()
     graphics.windowTitle = CONFIG.Title
+    ApplyPortraitOrientation()
+
+    pixScale_ = ComputePixelScale()
+    print("[main] 屏幕 " .. graphics:GetWidth() .. "x" .. graphics:GetHeight() .. "，像素倍数 " .. pixScale_)
 
     UI.Init({
         theme = "default-dark",
-        scale = UI.Scale.DEFAULT,
+        fonts = {
+            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf" } },
+            { family = "pixel", weights = { normal = "Fonts/FusionPixel12.ttf" } },
+        },
+        scale = function() return pixScale_ end,
     })
 
-    uiRoot_ = UI.Panel {
-        id = "gameRoot",
-        width = "100%",
-        height = "100%",
-        backgroundColor = { 18, 20, 26, 255 },
-        justifyContent = "center",
-        alignItems = "center",
-        children = {
-            UI.Label {
-                text = CONFIG.Title,
-                fontSize = 26,
-                fontWeight = "bold",
-                fontColor = { 255, 255, 255, 255 },
-            },
-            UI.Label {
-                text = CONFIG.Subtitle,
-                fontSize = 14,
-                fontColor = { 130, 140, 160, 255 },
-                marginTop = 8,
-            },
-        },
-    }
+    local face = "pixel"
+    if UI.Theme and UI.Theme.FontFace then
+        local ok, f = pcall(UI.Theme.FontFace, "pixel", "normal")
+        if ok and f then face = f end
+    end
+    Pix.SetFont(face)
 
-    UI.SetRoot(uiRoot_)
+    math.randomseed(os.time())
+    -- 读档完成前先放一份占位数据，保证场景/HUD 可以渲染（读档未决时不会写盘）
+    if not State.data then State.Load(nil) end
 
-    print("=== " .. CONFIG.Title .. " 已启动 ===")
+    World.Init({
+        onOpenShelf = function(i) Hud.OpenShelf(i) end,
+        onDayEnd = function()
+            Hud.OpenSummary()
+            Hud.SaveNow(true)
+        end,
+        onToast = function(msg) Hud.Toast(msg) end,
+    })
+
+    scene_ = SceneView { flexGrow = 1, flexBasis = 0, width = "100%" }
+    UI.SetRoot(Hud.Build(scene_))
+
+    -- 读档：本地 + 云端领先对比；无本地档且云读取失败时由 Hud 弹窗处理
+    Save.Boot({
+        onLoaded = function(source)
+            World.Reset()
+            if State.data.dayTime >= Config.DAY_LENGTH then
+                -- 上次在结算页退出：直接回到结算
+                World.phase = "closed"
+                Hud.OpenSummary()
+            end
+            if source == "new" then
+                Hud.Toast("欢迎来到拾页书店")
+            end
+        end,
+        onCloudFail = function() Hud.OpenCloudFail() end,
+        onToast = function(msg) Hud.Toast(msg) end,
+    })
+
+    SubscribeToEvent("Update", "HandleUpdate")
+    -- 切后台：立即存本地（云端在允许时一起存）；不支持该事件的平台不会触发
+    SubscribeToEvent("InputFocus", "HandleInputFocus")
+    print("[main] === " .. CONFIG.Title .. " 已启动 ===")
 end
 
 function Stop()
+    if Save.status == "ready" then Save.SaveLocal(World.InFlightBooks()) end
     UI.Shutdown()
-    uiRoot_ = nil
+end
+
+function HandleUpdate(eventType, eventData)
+    -- 切后台回来时单帧 dt 可能很大，钳制住
+    local dt = math.min(eventData["TimeStep"]:GetFloat(), Config.DT_MAX)
+    Hud.Tick(dt)
+    World.Update(dt)
+    if scene_ then scene_:Tick(dt) end
+    Save.Update(dt, not World.paused and World.phase ~= "closed", World.InFlightBooks)
+end
+
+function HandleInputFocus(eventType, eventData)
+    local focus = true
+    if eventData and eventData["Focus"] then focus = eventData["Focus"]:GetBool() end
+    if not focus and Save.status == "ready" then
+        print("[main] 切后台，保存")
+        Hud.SaveNow(true)
+    end
+end
+
+-- ============================================================================
+-- 初始化
+-- ============================================================================
+
+--- 整数像素倍数：保证 360 美术像素宽能放下，横屏时再用高度限制
+function ComputePixelScale()
+    local w, h = graphics:GetWidth(), graphics:GetHeight()
+    local k = math.floor(math.min(w / CONFIG.DesignWidth, h / CONFIG.DesignHeight))
+    return math.max(1, k)
+end
+
+--- 手机端锁定竖屏；桌面 / WASM 不支持时忽略
+function ApplyPortraitOrientation()
+    if not common or not common.setDeviceOrientation then
+        return
+    end
+    common.setDeviceOrientation({
+        value = "portrait",
+        onSuccess = function()
+            print("[main] portrait orientation accepted")
+        end,
+        onError = function(err)
+            print("[main] portrait orientation unsupported: " .. tostring(err and err.errMsg))
+        end,
+    })
 end

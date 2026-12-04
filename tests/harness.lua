@@ -1,0 +1,338 @@
+-- ============================================================================
+-- 测试桩 harness：NanoVG / UI / 文件 / 云变量全部打桩，启动 main.lua 并给控件树分配假布局
+--   tests/test_render.lua（冒烟测试）与 tests/preview.lua（离线预览图）共用
+--   返回 H：Step / RenderAll / ClickModal / TapTile / Bot 等工具函数与控件引用
+-- ============================================================================
+--[[ 原说明：
+-- 纯 Lua 渲染 + 玩法冒烟测试（不依赖引擎）
+--   NanoVG / UI / 文件 / 云变量全部打桩，把 Start → Update → Render 跑一遍：
+--   1. 待机渲染；2. 机器人经营一整天（买书/借书/看书点果汁/收银/榨汁/送果汁/上架/开盲盒）→ 结算 → 第二天
+--   3. 开盲盒特效五个品质逐一揭晓；4. 每个弹窗都渲染并点按钮；5. 存档：本地读写、云端领先、
+--      云读取失败弹窗、超时看门狗、手动保存；6. 极值态（满员、大数字、全满级）
+--   严格模式：任何 nvg 调用收到 nil / NaN 参数立即失败；Pix.strict 下非法颜色直接报错
+-- 运行：lua5.4 tests/test_render.lua   （在仓库根目录）
+]]
+
+local H = {}
+H.failWrites = false
+
+package.path = "scripts/?.lua;" .. package.path
+math.randomseed(12345)
+
+local calls = 0
+local function check(name, ...)
+    calls = calls + 1
+    local n = select("#", ...)
+    for i = 1, n do
+        local v = select(i, ...)
+        if v == nil then error(name .. ": 第 " .. i .. " 个参数是 nil", 3) end
+        if type(v) == "number" and v ~= v then error(name .. ": 第 " .. i .. " 个参数是 NaN", 3) end
+        if type(v) == "number" and (v == math.huge or v == -math.huge) then error(name .. ": 第 " .. i .. " 个参数是 inf", 3) end
+    end
+end
+
+-- ---------------- NanoVG 桩 ----------------
+local texts = {}
+function nvgRGBA(r, g, b, a)
+    check("nvgRGBA", r, g, b, a)
+    for _, v in ipairs({ r, g, b, a }) do
+        if v < 0 or v > 255 or v ~= math.floor(v) then error("nvgRGBA 分量越界: " .. tostring(v), 2) end
+    end
+    return { r, g, b, a }
+end
+for _, nm in ipairs({ "nvgBeginPath", "nvgFill", "nvgSave", "nvgRestore", "nvgClosePath", "nvgStroke" }) do
+    _G[nm] = function(vg) check(nm, vg) end
+end
+function nvgRect(vg, x, y, w, h) check("nvgRect", vg, x, y, w, h) end
+function nvgCircle(vg, x, y, r) check("nvgCircle", vg, x, y, r) end
+function nvgMoveTo(vg, x, y) check("nvgMoveTo", vg, x, y) end
+function nvgLineTo(vg, x, y) check("nvgLineTo", vg, x, y) end
+function nvgFillColor(vg, c) check("nvgFillColor", vg, c) end
+function nvgFillPaint(vg, p) check("nvgFillPaint", vg, p) end
+function nvgStrokeColor(vg, c) check("nvgStrokeColor", vg, c) end
+function nvgStrokeWidth(vg, w) check("nvgStrokeWidth", vg, w) end
+function nvgGlobalAlpha(vg, a)
+    check("nvgGlobalAlpha", vg, a)
+    if a < -1e-6 or a > 1 + 1e-6 then error("nvgGlobalAlpha 越界 " .. a, 2) end
+end
+function nvgRadialGradient(vg, cx, cy, r1, r2, c1, c2)
+    check("nvgRadialGradient", vg, cx, cy, r1, r2, c1, c2)
+    return { "radial" }
+end
+function nvgLinearGradient(vg, x1, y1, x2, y2, c1, c2)
+    check("nvgLinearGradient", vg, x1, y1, x2, y2, c1, c2)
+    return { "linear" }
+end
+function nvgFontFace(vg, f) check("nvgFontFace", vg, f) end
+function nvgFontSize(vg, s)
+    check("nvgFontSize", vg, s)
+    if s ~= 12 and s ~= 24 then error("像素字体只能用 12/24 号，收到 " .. s, 2) end
+end
+function nvgTextAlign(vg, a) check("nvgTextAlign", vg, a) end
+function nvgText(vg, x, y, s)
+    check("nvgText", vg, x, y, s)
+    if type(s) ~= "string" then error("nvgText 收到非字符串", 2) end
+    texts[s] = true
+end
+function nvgGlobalCompositeOperation(vg, op) check("nvgGlobalCompositeOperation", vg, op) end
+NVG_ALIGN_LEFT, NVG_ALIGN_CENTER, NVG_ALIGN_RIGHT, NVG_ALIGN_TOP = 1, 2, 4, 8
+NVG_LIGHTER, NVG_SOURCE_OVER = 6, 0
+
+-- ---------------- 引擎全局桩 ----------------
+graphics = { windowTitle = "", GetWidth = function() return 1080 end, GetHeight = function() return 2340 end }
+local subscribed = {}
+function SubscribeToEvent(ev, fn) subscribed[ev] = fn end
+cjson = require("cjson")
+
+-- 内存文件系统
+local fs = {}
+fileSystem = { FileExists = function(_, n) return fs[n] ~= nil end }
+FILE_READ, FILE_WRITE = 0, 1
+function File(name, mode)
+    local f = { buf = nil }
+    function f:IsOpen() return not (H.failWrites and mode == FILE_WRITE) end
+    function f:ReadString() return fs[name] end
+    function f:WriteString(s) self.buf = s return true end
+    function f:Close() if mode == FILE_WRITE then fs[name] = self.buf end end
+    return f
+end
+
+-- 云变量桩：mode = ok / error / hang（不回调，测看门狗）
+local cloud = { values = {}, iscores = {}, mode = "ok", pending = {}, gets = 0, sets = 0 }
+local function MakeCloud()
+    local api = {}
+    function api:BatchGet()
+        local keys, b = {}, {}
+        function b:Key(k) keys[#keys + 1] = k return self end
+        function b:Fetch(ev)
+            cloud.gets = cloud.gets + 1
+            if cloud.mode == "ok" then
+                local v, s = {}, {}
+                for _, k in ipairs(keys) do v[k], s[k] = cloud.values[k], cloud.iscores[k] end
+                cloud.pending[#cloud.pending + 1] = function() ev.ok(v, s) end
+            elseif cloud.mode == "error" then
+                cloud.pending[#cloud.pending + 1] = function() ev.error(500, "boom") end
+            end
+        end
+        return b
+    end
+    function api:BatchSet()
+        local ops, b = {}, {}
+        function b:Set(k, v) ops[#ops + 1] = { "v", k, v } return self end
+        function b:SetInt(k, v) ops[#ops + 1] = { "i", k, v } return self end
+        function b:Save(desc, ev)
+            cloud.sets = cloud.sets + 1
+            if cloud.mode == "ok" then
+                for _, o in ipairs(ops) do
+                    if o[1] == "v" then cloud.values[o[2]] = o[3] else cloud.iscores[o[2]] = o[3] end
+                end
+                cloud.pending[#cloud.pending + 1] = function() ev.ok() end
+            elseif cloud.mode == "error" then
+                cloud.pending[#cloud.pending + 1] = function() ev.error(500, "boom") end
+            end
+        end
+        return b
+    end
+    return api
+end
+local function FlushCloud()
+    local p = cloud.pending
+    cloud.pending = {}
+    for _, f in ipairs(p) do f() end
+end
+clientCloud = nil         -- 先按「未接入云」启动
+
+-- ---------------- UI 库桩 ----------------
+local Widget = {}
+Widget.__index = Widget
+function Widget:Extend(name)
+    local cls = setmetatable({}, { __index = self, __call = function(c, props)
+        local o = setmetatable({}, { __index = c })
+        o:Init(props)
+        return o
+    end })
+    cls.__name = name
+    return cls
+end
+function Widget:Init(props)
+    self.props = props or {}
+    self.children = self.props.children or {}
+    self.visible = true
+end
+function Widget:GetAbsoluteLayout() return self._layout or { x = 0, y = 0, w = 100, h = 40 } end
+function Widget:Show() self.visible = true end
+function Widget:Hide() self.visible = false end
+
+local UI = { Widget = Widget, Theme = { FontFace = function(f) return f end } }
+local function Container(props)
+    local o = setmetatable({}, { __index = Widget })
+    o:Init(props)
+    o.isContainer = true
+    return o
+end
+UI.Panel, UI.SafeAreaView = Container, Container
+UI.Init = function(cfg) assert(type(cfg.scale) == "function" and cfg.scale() >= 1, "scale 必须是整数倍函数") end
+local root
+UI.SetRoot = function(r) root = r end
+UI.Shutdown = function() end
+package.preload["urhox-libs/UI"] = function() return UI end
+
+-- ---------------- 启动 ----------------
+local Pix = require("render/Pix")
+Pix.strict = true
+require("main")
+Start()
+math.randomseed(20261204)           -- Start 里用 os.time 播种，这里重新固定，保证测试可复现
+assert(root, "没有调用 UI.SetRoot")
+assert(math.floor(graphics:GetWidth() / 360) == 3)
+
+local Config = require("game/Config")
+local State = require("game/State")
+local World = require("game/World")
+local Map = require("game/Map")
+local Save = require("game/Save")
+local Hud = require("ui/Hud")
+assert(State.data, "启动后没有存档数据")
+assert(Save.status == "ready", "无云时应直接就绪")
+
+-- 控件规范检查：2 个以上子节点的容器必须显式 flexDirection
+local widgets = {}
+local function walkCheck(w)
+    widgets[#widgets + 1] = w
+    local kids = w.children or {}
+    if w.isContainer and #kids >= 2 then
+        assert(w.props.flexDirection, "容器缺少 flexDirection（id=" .. tostring(w.props.id) .. "）")
+    end
+    for _, c in ipairs(kids) do walkCheck(c) end
+end
+walkCheck(root)
+
+-- 假布局：360×780 基准像素（1080×2340 ÷ 3）
+local SW, SH = 360, 780
+local scene, modal, boxfx
+local navButtons, topBoxes = {}, {}
+for _, w in ipairs(widgets) do
+    if w.HandleTap then scene = w end
+    if w.nHits ~= nil then modal = w end
+    if w.Play then boxfx = w end
+end
+assert(scene and modal and boxfx, "找不到场景 / 弹窗 / 开盒特效控件")
+scene._layout = { x = 0, y = 42, w = SW, h = SH - 42 - 72 }
+modal._layout = { x = 0, y = 0, w = SW, h = SH }
+boxfx._layout = { x = 0, y = 0, w = SW, h = SH }
+local navX, topX = 6, 6
+for _, w in ipairs(widgets) do
+    local p = w.props
+    if w.Render and not w.HandleTap and not w.nHits and not w.Play then
+        if p.onClick and p.height == 54 then
+            w._layout = { x = navX, y = SH - 63, w = 82, h = 54 }
+            navX = navX + 88
+            navButtons[#navButtons + 1] = w
+        elseif p.position == "absolute" and p.top == 2 then
+            w._layout = { x = 0, y = 44, w = SW, h = 20 }
+        elseif p.position == "absolute" and p.top == 60 then
+            w._layout = { x = 0, y = 102, w = SW, h = 26 }
+        elseif p.position == "absolute" then
+            w._layout = { x = 0, y = SH - 72, w = SW, h = 72 }
+        else
+            w._layout = { x = topX, y = 8, w = p.width, h = p.height }
+            topX = topX + p.width + 4
+            topBoxes[#topBoxes + 1] = w
+        end
+    end
+end
+assert(#navButtons == 4, "底栏应有 4 个按钮，实际 " .. #navButtons)
+assert(#topBoxes == 3)
+-- 平台胶囊避让：顶部 44px 内，右侧 110px 不放东西
+for _, b in ipairs(topBoxes) do
+    local l = b._layout
+    assert(l.x + l.w <= SW - 110, "顶栏控件压到了平台胶囊区域")
+end
+
+local vg = {}
+local function RenderAll(tag, quiet)
+    local n0 = calls
+    for _, w in ipairs(widgets) do
+        if w.Render and w.visible ~= false then w:Render(vg) end
+    end
+    if not quiet then print(string.format("[%s] 绘制调用 %d 次", tag, calls - n0)) end
+    return calls - n0
+end
+
+local updateFn = subscribed["Update"]
+if type(updateFn) == "string" then updateFn = _G[updateFn] end
+local ev = { TimeStep = { GetFloat = function() return 1 / 60 end } }
+local function Step(seconds, renderEvery)
+    for f = 1, math.floor(seconds * 60 + 0.5) do
+        updateFn("Update", ev)
+        if renderEvery and f % renderEvery == 0 then RenderAll("", true) end
+    end
+end
+
+-- 点击当前弹窗里某一类命中框（先渲染拿到命中框）
+local function ClickModal(kind, i)
+    if kind == "ok" or kind == "alt" then Step(0.3) end      -- 主按钮有 0.25 秒防连点
+    modal:Render(vg)
+    for k = 1, modal.nHits do
+        local h = modal.hits[k]
+        if h.kind == kind and (i == nil or h.i == i) then
+            modal.props.onClick(modal, { x = h.x + h.w / 2, y = h.y + h.h / 2 })
+            return true
+        end
+    end
+    return false
+end
+
+-- 点场景里的格子
+local function TapTile(c, r)
+    scene.props.onClick(scene, { x = scene.ox + (c * 8 + 4) * scene.z, y = scene.oy + (r * 8 + 4) * scene.z })
+end
+
+local function Bot()
+    if Hud.IsBlocking() then
+        local cp = Hud.CurrentPanel()
+        if cp == "shelf" then
+            ClickModal("alt")             -- 补满
+            ClickModal("close")
+        elseif cp == "shop" then
+            ClickModal("ok")
+        elseif boxfx:IsActive() then
+            boxfx.props.onClick(boxfx, { x = 1, y = 1 })   -- 跳过
+            if boxfx.done then
+                boxfx:Render(vg)
+                local h = boxfx.hits.collect
+                boxfx.props.onClick(boxfx, { x = h.x + 2, y = h.y + 2 })
+            end
+        end
+        return
+    end
+    local p = World.player
+    if p.moving then return end
+    local hint = World.hint
+    if hint == "deliver" then
+        local seat = Map.seats[World.hintTarget.idx]
+        TapTile(seat.chair[1], seat.chair[2])
+    elseif hint == "queue" then
+        TapTile(Map.counter.c + 1, Map.counter.r)
+    elseif hint == "brew" then
+        TapTile(Map.bar.c + 1, Map.bar.r)
+    elseif hint == "stock" then
+        local s = Map.shelves[World.hintTarget.idx]
+        TapTile(s.c, s.r)
+    elseif hint == "empty" and State.data.coins >= Config.BOXES[1].cost then
+        Hud.OpenShop()
+    elseif #World.orders == 0 and not (p.c == Map.counter.staff[1] and p.r == Map.counter.staff[2]) then
+        TapTile(Map.counter.c + 1, Map.counter.r)
+    end
+end
+
+
+H.check, H.texts, H.fs, H.cloud = check, texts, fs, cloud
+H.MakeCloud, H.FlushCloud = MakeCloud, FlushCloud
+H.Config, H.State, H.World, H.Map, H.Save, H.Hud, H.Pix = Config, State, World, Map, Save, Hud, Pix
+H.widgets, H.scene, H.modal, H.boxfx, H.navButtons, H.topBoxes = widgets, scene, modal, boxfx, navButtons, topBoxes
+H.vg, H.SW, H.SH = vg, SW, SH
+H.RenderAll, H.Step, H.ClickModal, H.TapTile, H.Bot = RenderAll, Step, ClickModal, TapTile, Bot
+H.updateFn, H.ev = updateFn, ev
+H.calls = function() return calls end
+return H

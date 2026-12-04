@@ -68,3 +68,6 @@ CLAUDE.md
 /.opencode
 **/.pack-write-*
 /.cache/
+
+# 离线预览图输出（tests/preview.lua + art/render_preview.py）
+/build/

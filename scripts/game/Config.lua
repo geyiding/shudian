@@ -80,19 +80,20 @@ Config.BOXES = {
       pity = 8 },                -- 连续 8 盒未出签名，第 8 盒必出 1 本签名
 }
 
--- ---------------------------------------------------------------- 饮品
+-- ---------------------------------------------------------------- 饮品（鲜榨果汁机）
+-- color: 果汁颜色；fruit: 水果主色 / 高光，用于果汁机投料动画
 Config.DRINKS = {
-    { id = 1, name = "柠檬水", price = 6,  brew = 1.2, color = { 250, 226, 92 },  unlock = 0 },
-    { id = 2, name = "咖啡",   price = 9,  brew = 1.8, color = { 120, 74, 44 },   unlock = 0 },
-    { id = 3, name = "奶茶",   price = 12, brew = 2.4, color = { 214, 172, 128 }, unlock = 1 },
-    { id = 4, name = "热可可", price = 15, brew = 2.8, color = { 96, 56, 40 },    unlock = 2 },
+    { id = 1, name = "柠檬汁", price = 6,  brew = 1.6, color = { 250, 222, 70 },  fruit = { 246, 214, 52 }, fruitHi = { 255, 246, 150 }, unlock = 0 },
+    { id = 2, name = "橙汁",   price = 9,  brew = 2.0, color = { 255, 150, 40 },  fruit = { 250, 140, 30 }, fruitHi = { 255, 200, 110 }, unlock = 0 },
+    { id = 3, name = "西瓜汁", price = 12, brew = 2.4, color = { 240, 70, 80 },   fruit = { 70, 170, 70 },  fruitHi = { 240, 80, 90 },   unlock = 1 },
+    { id = 4, name = "葡萄汁", price = 15, brew = 2.8, color = { 150, 70, 190 },  fruit = { 130, 60, 170 }, fruitHi = { 200, 140, 230 }, unlock = 2 },
 }
 
 -- ---------------------------------------------------------------- 升级
 Config.UPGRADES = {
     { id = "shelf", name = "书架", costs = { 120, 200, 320, 480 }, desc = "解锁1个书架 +4格" },
     { id = "seat",  name = "座位", costs = { 100, 180 },           desc = "解锁1个阅读座位" },
-    { id = "menu",  name = "饮品", costs = { 150, 300 },           desc = "新饮品：奶茶 → 热可可" },
+    { id = "menu",  name = "果汁", costs = { 150, 300 },           desc = "新果汁：西瓜 → 葡萄" },
     { id = "speed", name = "手速", costs = { 80, 160, 280 },       desc = "收银/冲泡快20%" },
     { id = "sign",  name = "招牌", costs = { 150, 300, 500 },      desc = "客流 +15%" },
     { id = "clerk", name = "店员", costs = { 400 },                desc = "雇店员自动收银" },
@@ -126,7 +127,7 @@ Config.CUSTOMER_TYPES = {
       intents = { buy = 25, borrow = 45, read = 30 }, genres = { [2] = 3, [1] = 2 }, minQ = 1 },
     { id = "worker",    name = "上班族", weight = 40, budget = 100,
       intents = { buy = 45, borrow = 15, read = 40 }, genres = { [3] = 2, [4] = 2, [1] = 1 }, minQ = 1 },
-    { id = "collector", name = "书虫", weight = 15, budget = 400,
+    { id = "collector", name = "书虫", weight = 10, budget = 400,
       intents = { buy = 75, borrow = 5, read = 20 }, genres = { [4] = 2, [5] = 2 }, minQ = 3, repWeight = 0.3 },
 }
 

@@ -105,10 +105,14 @@ function State.Load(tbl)
     local function num(v, def)
         return type(v) == "number" and v or def
     end
-    d.savedAt = num(tbl.savedAt, 0)
-    d.saveSeq = num(tbl.saveSeq, 0)
+    -- cjson 可能把整数解成浮点：整数字段一律取整，避免界面显示 "31.0"
+    local function int(v, def)
+        return math.floor(num(v, def))
+    end
+    d.savedAt = int(tbl.savedAt, 0)
+    d.saveSeq = int(tbl.saveSeq, 0)
     d.coins = math.max(0, math.floor(num(tbl.coins, d.coins)))
-    d.rep = math.max(0, math.min(100, num(tbl.rep, d.rep)))
+    d.rep = math.max(0, math.min(100, int(tbl.rep, d.rep)))
     d.day = math.max(1, math.floor(num(tbl.day, 1)))
     d.dayTime = math.max(0, math.min(Config.DAY_LENGTH, num(tbl.dayTime, 0)))
     d.inventory = {}
@@ -134,7 +138,7 @@ function State.Load(tbl)
     if type(tbl.rentals) == "table" then
         for _, r in ipairs(tbl.rentals) do
             if type(r) == "table" and State.BookInfo(r.k) and type(r.d) == "number" then
-                d.rentals[#d.rentals + 1] = { k = r.k, d = r.d }
+                d.rentals[#d.rentals + 1] = { k = r.k, d = math.floor(r.d) }
             end
         end
     end
@@ -144,7 +148,7 @@ function State.Load(tbl)
             d.upgrades[up.id] = math.max(0, math.min(#up.costs, math.floor(lv)))
         end
     end
-    if type(tbl.pity) == "table" then d.pity.box3 = num(tbl.pity.box3, 0) end
+    if type(tbl.pity) == "table" then d.pity.box3 = int(tbl.pity.box3, 0) end
     d.collection = {}
     if type(tbl.collection) == "table" then
         for k, v in pairs(tbl.collection) do
@@ -152,11 +156,11 @@ function State.Load(tbl)
         end
     end
     if type(tbl.stats) == "table" then
-        for k, _ in pairs(d.stats) do d.stats[k] = num(tbl.stats[k], 0) end
+        for k, _ in pairs(d.stats) do d.stats[k] = int(tbl.stats[k], 0) end
     end
     d.today = EmptyToday(d.rep)
     if type(tbl.today) == "table" then
-        for k, _ in pairs(d.today) do d.today[k] = num(tbl.today[k], d.today[k]) end
+        for k, _ in pairs(d.today) do d.today[k] = int(tbl.today[k], d.today[k]) end
     end
     State.data = d
     Touch()
