@@ -1,0 +1,31 @@
+{
+  "$schema": "../schemas/project.schema.json",
+  "project_id": "m_o3mh",
+  "name": "书店模拟器",
+  "author": {
+    "id": "675344608"
+  },
+  "entry": "main.lua",
+  "version": "1.0.0",
+  "description": {
+    "short": "经营属于你的书店",
+    "long": "从一间小店开始，选书、进货、布置书架，打造属于自己的书店。"
+  },
+  "taptap_publish": {
+    "title": "书店模拟器",
+    "description": "经营属于你的书店，选书、进货、布置书架，打造独一无二的小店。",
+    "category": "simulation",
+    "screen_orientation": "portrait",
+    "collection_type": "simulation",
+    "trial_note": "",
+    "app_platforms": "1,2",
+    "app_id": 1129819,
+    "developer_id": 381865,
+    "miniapp_id": "tapmcrdbggtk0si2pn"
+  },
+  "assets": {
+    "icon": "",
+    "screenshots": [],
+    "promotional_image": ""
+  }
+}
