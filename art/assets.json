@@ -1,0 +1,2023 @@
+{
+ "version": 1,
+ "说明": "贴图清单（唯一数据源）。art/slice_sheet.py 读它切图 → assets/Textures/shudian/** + scripts/render/ArtManifest.lua；docs/出图提示词.md 的格位↔文件表与它一一对应。坐标/尺寸单位：贴图像素；cell=[行,列] 从 1 开始。",
+ "resDir": "assets/",
+ "resPrefix": "Textures/shudian/",
+ "srcDir": "art/src/",
+ "palette": [
+  "#1E1412",
+  "#34211A",
+  "#543626",
+  "#7A4E32",
+  "#A26C42",
+  "#CC9660",
+  "#F6E8C8",
+  "#DEC698",
+  "#C4A678",
+  "#FFF7E2",
+  "#FAF0DC",
+  "#462C1E",
+  "#B0967C",
+  "#FFC65C",
+  "#D68234",
+  "#78C860",
+  "#3C8446",
+  "#E25040",
+  "#68AAF0",
+  "#B870F6",
+  "#FFCE40",
+  "#FFF4AA",
+  "#52B2A6",
+  "#2C7874",
+  "#FFFFFF",
+  "#96928C",
+  "#BE8A5A",
+  "#B07E52",
+  "#8E603E",
+  "#9C403C",
+  "#C45C4A",
+  "#E4B662",
+  "#64AC56",
+  "#3A7A42",
+  "#C86A40",
+  "#96482E",
+  "#CEEEF6",
+  "#9CA2AC",
+  "#585C6A",
+  "#6C4632",
+  "#8A5E42",
+  "#482E22",
+  "#96CEEC",
+  "#D6F0FC",
+  "#222856",
+  "#FF843C",
+  "#FFD68C",
+  "#3A5C50",
+  "#446A5C",
+  "#969696",
+  "#B88C5C",
+  "#5CA4EC",
+  "#B66EF4",
+  "#FFC430",
+  "#D65246",
+  "#F69C34",
+  "#52B060",
+  "#96623E",
+  "#46AABA",
+  "#B07848",
+  "#488ADC",
+  "#9654D6",
+  "#FADE46",
+  "#FF9628",
+  "#F04650",
+  "#9646BE"
+ ],
+ "classes": {
+  "scene": {
+   "desc": "场景像素：1 贴图像素 = 0.5 世界像素 = Z/2 基准像素（Z=4 时 2 基准像素）",
+   "filter": "nearest",
+   "alpha": "binary",
+   "removeBg": "flood",
+   "outline": "#1E1412",
+   "maxColors": 16,
+   "snap": 8
+  },
+  "ui": {
+   "desc": "UI 像素：1 贴图像素 = 1 基准像素",
+   "filter": "nearest",
+   "alpha": "binary",
+   "removeBg": "flood",
+   "outline": null,
+   "maxColors": 16,
+   "snap": 8
+  },
+  "icon": {
+   "desc": "UI 图标：同一张源图分别像素化成 12/24/36 三档，打进三张横条图集",
+   "filter": "nearest",
+   "alpha": "binary",
+   "removeBg": "flood",
+   "outline": "#1E1412",
+   "maxColors": 12,
+   "snap": 8,
+   "sizes": [
+    12,
+    24,
+    36
+   ]
+  },
+  "art": {
+   "desc": "立绘：平滑缩放 + mipmap，软边 alpha",
+   "filter": "smooth",
+   "alpha": "soft",
+   "removeBg": "flood",
+   "outline": null,
+   "maxColors": null
+  }
+ },
+ "singles": [
+  {
+   "name": "scene_bg",
+   "class": "scene",
+   "src": "scene_bg.png",
+   "guide": "docs/art/guides/G_bg.png",
+   "ratio": "2:3",
+   "out": "scene/bg.png",
+   "size": [
+    160,
+    248
+   ],
+   "fit": "crop",
+   "crop": [
+    32,
+    24,
+    960,
+    1488
+   ],
+   "cropBase": [
+    1024,
+    1536
+   ],
+   "removeBg": "none",
+   "outline": null,
+   "maxColors": 32,
+   "meta": {
+    "world": [
+     0,
+     -12
+    ],
+    "note": "墙纸+护墙板+地板+地毯+门垫+前墙+门框；不含窗/钟/灯串/门铃/人物/家具"
+   },
+   "prompt_cn": "书店室内全景背景（无家具无人物）：上部是墨绿竖条纹墙纸 + 胡桃木护墙板，中部大面积交错木地板，右侧中部一块带金色边的酒红色阅读地毯，最下方是砖红色前墙，正中留一个门洞，门洞地上一块红色门垫，门洞两侧深色木门框。墙上不画窗户、不画挂钟、不画灯串（这些由游戏另放）",
+   "prompt_en": "interior background of a cozy bookstore, empty room with no furniture and no people: deep green vertical-striped wallpaper with a walnut wainscot along the top, large staggered wooden plank floor, a burgundy reading rug with gold border on the right middle, a brick-red front wall along the bottom with a doorway gap in the center, red doormat in the doorway, dark wood door frame posts; plain wall with no windows, no clock, no string lights"
+  },
+  {
+   "name": "scene_brick",
+   "class": "scene",
+   "src": "scene_brick.png",
+   "guide": null,
+   "ratio": "1:1",
+   "out": "scene/brick.png",
+   "size": [
+    24,
+    24
+   ],
+   "fit": "centerSquare",
+   "removeBg": "none",
+   "outline": null,
+   "maxColors": 8,
+   "meta": {
+    "tile": true,
+    "note": "店外砖墙，四方连续平铺（NVG_IMAGE_REPEATX|REPEATY）"
+   },
+   "prompt_cn": "店外深色旧砖墙，四方连续无缝平铺纹理，砖缝深墨色，砖面深胡桃棕，低对比",
+   "prompt_en": "dark old brick wall seen from the front, seamless tileable texture, dark ink mortar lines, deep walnut-brown bricks, low contrast"
+  }
+ ],
+ "sheets": [
+  {
+   "id": "S1",
+   "title": "场景家具",
+   "class": "scene",
+   "grid": [
+    3,
+    3
+   ],
+   "ratio": "1:1",
+   "src": "sheet_S1_furniture.png",
+   "guide": "docs/art/guides/G_S1_furniture.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "shelf",
+     "out": "scene/shelf.png",
+     "size": [
+      32,
+      26
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-5)",
+      "slots": [
+       [
+        4,
+        4,
+        24,
+        8
+       ],
+       [
+        4,
+        14,
+        24,
+        8
+       ]
+      ]
+     },
+     "prompt_cn": "空的胡桃木书架，两层隔板，隔层内部是深色空格子、一本书都没有，顶部浅色木边、底部深色踢脚线",
+     "prompt_en": "empty walnut bookshelf with two shelves, dark empty compartments, no books at all, light wood top edge, dark base"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "shelf_locked",
+     "out": "scene/shelf_locked.png",
+     "size": [
+      32,
+      26
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-5)"
+     },
+     "prompt_cn": "同款书架被一块旧帆布整个罩住，正面挂一把小黄铜挂锁，左上角一小片蜘蛛网",
+     "prompt_en": "the same bookshelf completely covered by an old canvas cloth, a small brass padlock hanging on the front, a small cobweb in the top-left corner"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "counter",
+     "out": "scene/counter.png",
+     "size": [
+      48,
+      30
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-7)"
+     },
+     "prompt_cn": "宽矮的木质收银台，台面右侧一台复古收银机（小绿屏），中间一盏黄铜小台灯，左侧一摞三本彩色书，前脸木板分格",
+     "prompt_en": "long low wooden checkout counter, vintage cash register with a tiny green display on the right, small brass desk lamp in the middle, a stack of three colorful books on the left, paneled wooden front"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "bar",
+     "out": "scene/bar.png",
+     "size": [
+      48,
+      24
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-4)"
+     },
+     "prompt_cn": "宽矮的果汁吧台，浅木色台面，前脸薄荷绿竖条纹，台面左端一个空的小藤编水果篮，台面右半边空着",
+     "prompt_en": "long low juice bar counter, light wood top, mint-teal vertical striped front panel, a small empty wicker fruit basket on the left end of the top, right half of the top left empty"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "juicer_base",
+     "out": "scene/juicer_base.png",
+     "size": [
+      22,
+      12
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(bar.c*8+12, bar.r*8-7)",
+      "light": [
+       10,
+       6,
+       2,
+       2
+      ]
+     },
+     "prompt_cn": "果汁机底座：灰色金属小方块机身，左侧伸出一根朝左的出汁嘴，机身正面左上一个小圆指示灯位（灯灭状态），不含玻璃罐",
+     "prompt_en": "juicer base unit only: small grey metal block body, a spout sticking out to the left, one small round indicator light (off) on the front, without the glass jar"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "juicer_jar",
+     "out": "scene/juicer_jar.png",
+     "size": [
+      12,
+      22
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(bar.c*8+16, bar.r*8-18)",
+      "liquid": [
+       2,
+       6,
+       8,
+       16
+      ]
+     },
+     "prompt_cn": "空的玻璃榨汁罐：竖长方形，透明淡蓝玻璃，顶部一个深灰小盖子，罐内什么都没有",
+     "prompt_en": "empty glass blender jar, tall rectangle, transparent pale blue glass, small dark grey lid on top, nothing inside"
+    },
+    {
+     "cell": [
+      3,
+      1
+     ],
+     "name": "table",
+     "out": "scene/table.png",
+     "size": [
+      16,
+      20
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-2)",
+      "cups": [
+       [
+        2,
+        8
+       ],
+       [
+        10,
+        8
+       ]
+      ]
+     },
+     "prompt_cn": "小方木桌（3/4 俯视），桌面正中一盏暖黄小台灯，桌面左右两侧空着（放杯子）",
+     "prompt_en": "small square wooden reading table in 3/4 top-down view, a little warm yellow table lamp in the center, empty space on the left and right of the top"
+    },
+    {
+     "cell": [
+      3,
+      2
+     ],
+     "name": "chair",
+     "out": "scene/chair.png",
+     "size": [
+      16,
+      18
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(c*8, r*8-1)",
+      "faces": "right（朝左的座位水平翻转）"
+     },
+     "prompt_cn": "木椅侧视图：椅背在左边、座面朝右，深色木",
+     "prompt_en": "wooden chair in side view, backrest on the left, seat facing right, dark wood"
+    },
+    {
+     "cell": [
+      3,
+      3
+     ],
+     "name": "sign_board",
+     "out": "scene/sign_board.png",
+     "size": [
+      44,
+      17
+     ],
+     "fit": "stretch",
+     "meta": {
+      "textCenter": [
+       22,
+       11
+      ],
+      "note": "店名用像素字体画在牌面中心"
+     },
+     "prompt_cn": "店外横长木招牌，两根短吊杆挂着，牌面空白（不写字）",
+     "prompt_en": "wide hanging wooden shop sign with two short hanging rods, blank plaque with no lettering"
+    }
+   ]
+  },
+  {
+   "id": "S2",
+   "title": "墙面小件 + 盆栽",
+   "class": "scene",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_S2_wall.png",
+   "guide": "docs/art/guides/G_S2_wall.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "window",
+     "out": "scene/window.png",
+     "size": [
+      16,
+      28
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(col*8, -9)",
+      "glass": [
+       4,
+       4,
+       8,
+       20
+      ]
+     },
+     "prompt_cn": "竖长窗户：米白色木窗框 + 十字窗棂 + 底部浅木窗台，玻璃部分画成纯天蓝色平涂",
+     "prompt_en": "tall narrow window with cream white wooden frame, cross-shaped muntins and a light wood sill at the bottom, glass panes as flat solid sky blue"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "clock",
+     "out": "scene/clock.png",
+     "size": [
+      14,
+      14
+     ],
+     "fit": "stretch",
+     "meta": {
+      "world": "(30, -9)",
+      "center": [
+       7,
+       7
+      ]
+     },
+     "prompt_cn": "方形小挂钟：深色外框、米白表盘，只画刻度、不画指针",
+     "prompt_en": "small square wall clock, dark frame, cream dial with tick marks only, no hands"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "plant",
+     "out": null,
+     "size": [
+      16,
+      24
+     ],
+     "fit": "stretch",
+     "split": {
+      "at": 14,
+      "top": {
+       "name": "plant_foliage",
+       "out": "scene/plant_foliage.png",
+       "meta": {
+        "world": "(x0, y0-4)"
+       }
+      },
+      "bottom": {
+       "name": "plant_pot",
+       "out": "scene/plant_pot.png",
+       "meta": {
+        "world": "(x0, y0+3)"
+       }
+      }
+     },
+     "prompt_cn": "陶土盆里一丛蓬松绿植，叶丛占上半部、花盆占下半部",
+     "prompt_en": "fluffy green bush in a terracotta pot, leaves fill the upper half, pot fills the lower half"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "empty": true
+    }
+   ]
+  },
+  {
+   "id": "U1",
+   "title": "UI 框（九宫格拉伸）",
+   "class": "ui",
+   "grid": [
+    3,
+    3
+   ],
+   "ratio": "1:1",
+   "src": "sheet_U1_frames.png",
+   "guide": "docs/art/guides/G_U1_frames.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "ui_panel",
+     "out": "ui/panel.png",
+     "size": [
+      48,
+      48
+     ],
+     "fit": "stretch",
+     "nine": [
+      12,
+      12,
+      12,
+      12
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "方形面板：深墨色切角外描边 → 胡桃木边框（四角小黄铜钉）→ 米黄羊皮纸面（中间大面积平涂、无花纹），顶边一条细琥珀亮线",
+     "prompt_en": "square UI panel: dark ink outline with cut corners, walnut wood frame with tiny brass corner nails, flat cream parchment center with no pattern, thin amber highlight line along the top edge"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "ui_pill",
+     "out": "ui/pill.png",
+     "size": [
+      32,
+      26
+     ],
+     "fit": "stretch",
+     "nine": [
+      8,
+      8,
+      8,
+      8
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "横向小深木牌，切角，顶部一像素浅色高光，中间平涂",
+     "prompt_en": "small horizontal dark wood plaque with cut corners, 1px light top highlight, flat center"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "ui_cell",
+     "out": "ui/cell.png",
+     "size": [
+      24,
+      24
+     ],
+     "fit": "stretch",
+     "nine": [
+      6,
+      6,
+      6,
+      6
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "凹陷的深木格子（像抽屉格），内部平涂深棕，内侧顶边一条浅线",
+     "prompt_en": "recessed dark wooden slot like a drawer compartment, flat dark brown inside, light inner top edge"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "ui_cell_sel",
+     "out": "ui/cell_sel.png",
+     "size": [
+      32,
+      32
+     ],
+     "fit": "stretch",
+     "nine": [
+      10,
+      10,
+      10,
+      10
+     ],
+     "flattenCenter": true,
+     "meta": {
+      "drawExpand": 4
+     },
+     "prompt_cn": "同款木格子，外圈一道发亮的琥珀色粗描边（选中态）",
+     "prompt_en": "the same wooden slot surrounded by a glowing thick amber selection frame"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "ui_inset",
+     "out": "ui/inset.png",
+     "size": [
+      16,
+      16
+     ],
+     "fit": "stretch",
+     "nine": [
+      4,
+      4,
+      4,
+      4
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "浅色羊皮纸凹槽，细棕色边，中间平涂",
+     "prompt_en": "light parchment inset box with a thin brown border, flat center"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "bubble",
+     "out": "scene/bubble.png",
+     "size": [
+      24,
+      24
+     ],
+     "fit": "stretch",
+     "class": "scene",
+     "meta": {
+      "inner": [
+       2,
+       2,
+       20,
+       16
+      ],
+      "note": "场景气泡，按 Z/2 缩放，尾巴朝下居中"
+     },
+     "prompt_cn": "对话气泡：米白底、深色描边，底边正中一个向下的小尖尾巴，中间空白",
+     "prompt_en": "speech bubble with cream fill and dark outline, small downward tail at the bottom center, empty inside"
+    },
+    {
+     "cell": [
+      3,
+      1
+     ],
+     "name": "ui_toast",
+     "out": "ui/toast.png",
+     "size": [
+      32,
+      26
+     ],
+     "fit": "stretch",
+     "nine": [
+      8,
+      8,
+      8,
+      8
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "深墨色小牌，细木框，中间平涂深色",
+     "prompt_en": "small dark ink plaque with a thin wood frame, flat dark center"
+    },
+    {
+     "cell": [
+      3,
+      2
+     ],
+     "name": "ui_nav",
+     "out": "ui/nav.png",
+     "size": [
+      48,
+      72
+     ],
+     "fit": "stretch",
+     "nine": [
+      8,
+      0,
+      8,
+      0
+     ],
+     "prompt_cn": "竖长一段深色木板条：横向木纹，顶边一道深墨色 + 一道浅木色细线",
+     "prompt_en": "vertical strip of dark wood planks with horizontal grain, dark ink top edge with a thin light line below"
+    },
+    {
+     "cell": [
+      3,
+      3
+     ],
+     "name": "ui_banner",
+     "out": "ui/banner.png",
+     "size": [
+      64,
+      40
+     ],
+     "fit": "stretch",
+     "nine": [
+      16,
+      8,
+      16,
+      8
+     ],
+     "flattenCenter": true,
+     "prompt_cn": "横幅牌：深墨色底 + 金色边框，左右两端略向外收",
+     "prompt_en": "ribbon banner plate: dark ink body with a gold border, slightly flared left and right ends"
+    }
+   ]
+  },
+  {
+   "id": "U2",
+   "title": "按钮 / 开关 / 红点",
+   "class": "ui",
+   "grid": [
+    3,
+    3
+   ],
+   "ratio": "1:1",
+   "src": "sheet_U2_buttons.png",
+   "guide": "docs/art/guides/G_U2_buttons.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "ui_btn_normal",
+     "out": "ui/btn_normal.png",
+     "size": [
+      48,
+      40
+     ],
+     "fit": "stretch",
+     "nine": [
+      12,
+      8,
+      12,
+      14
+     ],
+     "lip": 3,
+     "flattenCenter": true,
+     "prompt_cn": "像素按钮：浅胡桃木正面 + 底部 3 像素深色厚边（立体感），切角，正面平涂",
+     "prompt_en": "chunky pixel button: light walnut face, 3px darker bottom lip for depth, cut corners, flat face"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "ui_btn_primary",
+     "out": "ui/btn_primary.png",
+     "size": [
+      48,
+      40
+     ],
+     "fit": "stretch",
+     "nine": [
+      12,
+      8,
+      12,
+      14
+     ],
+     "lip": 3,
+     "flattenCenter": true,
+     "prompt_cn": "同款按钮，琥珀橙色",
+     "prompt_en": "the same button in amber orange"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "ui_btn_danger",
+     "out": "ui/btn_danger.png",
+     "size": [
+      48,
+      40
+     ],
+     "fit": "stretch",
+     "nine": [
+      12,
+      8,
+      12,
+      14
+     ],
+     "lip": 3,
+     "flattenCenter": true,
+     "prompt_cn": "同款按钮，砖红色",
+     "prompt_en": "the same button in brick red"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "ui_btn_disabled",
+     "out": "ui/btn_disabled.png",
+     "size": [
+      48,
+      40
+     ],
+     "fit": "stretch",
+     "nine": [
+      12,
+      8,
+      12,
+      14
+     ],
+     "lip": 3,
+     "flattenCenter": true,
+     "prompt_cn": "同款按钮，灰褐色、低饱和（不可用态）",
+     "prompt_en": "the same button in desaturated greyish brown (disabled)"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "ui_toggle_on",
+     "out": "ui/toggle_on.png",
+     "size": [
+      48,
+      24
+     ],
+     "fit": "stretch",
+     "prompt_cn": "开关：绿色轨道，浅绿色滑块在右",
+     "prompt_en": "toggle switch ON: green track, light green knob on the right"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "ui_toggle_off",
+     "out": "ui/toggle_off.png",
+     "size": [
+      48,
+      24
+     ],
+     "fit": "stretch",
+     "prompt_cn": "开关：灰褐色轨道，米色滑块在左",
+     "prompt_en": "toggle switch OFF: grey-brown track, beige knob on the left"
+    },
+    {
+     "cell": [
+      3,
+      1
+     ],
+     "name": "ui_dot",
+     "out": "ui/dot.png",
+     "size": [
+      8,
+      8
+     ],
+     "fit": "contain",
+     "prompt_cn": "红色圆形提醒点，左上一点白高光",
+     "prompt_en": "red round notification dot with a tiny white highlight"
+    },
+    {
+     "cell": [
+      3,
+      2
+     ],
+     "name": "ui_close",
+     "out": "ui/close.png",
+     "size": [
+      28,
+      28
+     ],
+     "fit": "stretch",
+     "lip": 3,
+     "prompt_cn": "小方木按钮（同按钮风格），正面一个米白色叉形",
+     "prompt_en": "small square wooden button in the same style with a cream cross mark on its face"
+    },
+    {
+     "cell": [
+      3,
+      3
+     ],
+     "empty": true
+    }
+   ]
+  },
+  {
+   "id": "I1",
+   "title": "图标 1",
+   "class": "icon",
+   "grid": [
+    3,
+    3
+   ],
+   "ratio": "1:1",
+   "src": "sheet_I1_icons.png",
+   "guide": "docs/art/guides/G_I1_icons.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "coin",
+     "icon": true,
+     "desc": "金币",
+     "prompt_cn": "金币正面，厚边，中间压纹",
+     "prompt_en": "gold coin front view, thick rim, embossed center"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "heart",
+     "icon": true,
+     "desc": "爱心/口碑",
+     "prompt_cn": "红色爱心，左上高光",
+     "prompt_en": "red heart with a highlight at the top-left"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "clock",
+     "icon": true,
+     "desc": "时钟",
+     "prompt_cn": "圆形时钟，米白表盘，指针指向三点",
+     "prompt_en": "round clock, cream dial, hands at three o'clock"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "box",
+     "icon": true,
+     "desc": "盲盒",
+     "prompt_cn": "蓝色礼物盲盒，金色丝带蝴蝶结",
+     "prompt_en": "blue gift box with a gold ribbon bow"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "books",
+     "icon": true,
+     "desc": "书堆",
+     "prompt_cn": "小木板上立着三本彩色书",
+     "prompt_en": "three upright colorful books on a small plank"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "up",
+     "icon": true,
+     "desc": "升级箭头",
+     "prompt_cn": "绿色粗向上箭头",
+     "prompt_en": "thick green upward arrow"
+    },
+    {
+     "cell": [
+      3,
+      1
+     ],
+     "name": "gear",
+     "icon": true,
+     "desc": "设置齿轮",
+     "prompt_cn": "灰色齿轮",
+     "prompt_en": "grey gear"
+    },
+    {
+     "cell": [
+      3,
+      2
+     ],
+     "name": "shelf",
+     "icon": true,
+     "desc": "书架",
+     "prompt_cn": "摆满书的小书架",
+     "prompt_en": "small bookshelf full of books"
+    },
+    {
+     "cell": [
+      3,
+      3
+     ],
+     "name": "chair",
+     "icon": true,
+     "desc": "座椅",
+     "prompt_cn": "木椅",
+     "prompt_en": "wooden chair"
+    }
+   ]
+  },
+  {
+   "id": "I2",
+   "title": "图标 2",
+   "class": "icon",
+   "grid": [
+    3,
+    3
+   ],
+   "ratio": "1:1",
+   "src": "sheet_I2_icons.png",
+   "guide": "docs/art/guides/G_I2_icons.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cup",
+     "icon": true,
+     "desc": "果汁杯",
+     "prompt_cn": "插红吸管的橙汁玻璃杯",
+     "prompt_en": "glass of orange juice with a red straw"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "bolt",
+     "icon": true,
+     "desc": "闪电/手速",
+     "prompt_cn": "黄色闪电",
+     "prompt_en": "yellow lightning bolt"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "sign",
+     "icon": true,
+     "desc": "招牌",
+     "prompt_cn": "挂着的小木招牌（空白）",
+     "prompt_en": "small hanging wooden sign, blank"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "clerk",
+     "icon": true,
+     "desc": "店员",
+     "prompt_cn": "系围裙的店员半身像",
+     "prompt_en": "bust of a shop clerk wearing an apron"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "lock",
+     "icon": true,
+     "desc": "锁",
+     "prompt_cn": "灰色挂锁",
+     "prompt_en": "grey padlock"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "music",
+     "icon": true,
+     "desc": "音乐",
+     "prompt_cn": "八分音符",
+     "prompt_en": "eighth music note"
+    },
+    {
+     "cell": [
+      3,
+      1
+     ],
+     "name": "sound",
+     "icon": true,
+     "desc": "音效",
+     "prompt_cn": "小喇叭 + 两道声波",
+     "prompt_en": "small speaker with two sound waves"
+    },
+    {
+     "cell": [
+      3,
+      2
+     ],
+     "name": "save",
+     "icon": true,
+     "desc": "存档",
+     "prompt_cn": "蓝色软盘",
+     "prompt_en": "blue floppy disk"
+    },
+    {
+     "cell": [
+      3,
+      3
+     ],
+     "name": "star",
+     "icon": true,
+     "desc": "星星",
+     "prompt_cn": "金色五角星",
+     "prompt_en": "gold five-pointed star"
+    }
+   ]
+  },
+  {
+   "id": "I3",
+   "title": "图标 3（气泡用）",
+   "class": "icon",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_I3_icons.png",
+   "guide": "docs/art/guides/G_I3_icons.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "book_open",
+     "icon": true,
+     "desc": "摊开的书（要借书）",
+     "prompt_cn": "摊开的书，左页米黄右页白",
+     "prompt_en": "open book, cream left page and white right page"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "search",
+     "icon": true,
+     "desc": "放大镜（找不到书）",
+     "prompt_cn": "放大镜（木柄，镜片淡蓝）",
+     "prompt_en": "magnifying glass with a wooden handle and pale blue lens"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "anger",
+     "icon": true,
+     "desc": "生气符号",
+     "prompt_cn": "漫画式红色「青筋」生气符号（四段弧形十字）",
+     "prompt_en": "red manga anger vein mark, four curved segments forming a cross"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "empty": true
+    }
+   ]
+  },
+  {
+   "id": "B",
+   "title": "盲盒立绘",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_B_boxes.png",
+   "guide": "docs/art/guides/G_B_boxes.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "box_1",
+     "out": "art/box_1.png",
+     "size": [
+      256,
+      256
+     ],
+     "fit": "containBottom",
+     "meta": {
+      "lid": 96,
+      "title": "旧书福袋"
+     },
+     "prompt_cn": "旧书福袋：牛皮纸方盒，麻绳十字捆扎，盖面贴一张泛黄空白旧书票，麻绳里别一小枝干花",
+     "prompt_en": "kraft paper square box tied with twine in a cross, a yellowed blank vintage bookplate label on the lid, a sprig of dried flowers tucked under the twine"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "box_2",
+     "out": "art/box_2.png",
+     "size": [
+      256,
+      256
+     ],
+     "fit": "containBottom",
+     "meta": {
+      "lid": 96,
+      "title": "新书盲盒"
+     },
+     "prompt_cn": "新书盲盒：天蓝色礼盒，亮金色缎带和大蝴蝶结，盒面压印小星星图案",
+     "prompt_en": "sky blue gift box with a shiny gold satin ribbon and a big bow, embossed little star pattern"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "box_3",
+     "out": "art/box_3.png",
+     "size": [
+      256,
+      256
+     ],
+     "fit": "containBottom",
+     "meta": {
+      "lid": 96,
+      "title": "典藏盲盒"
+     },
+     "prompt_cn": "典藏盲盒：深紫色丝绒宝箱式方盒，金色包角和锁扣，盖缝里透出暖金色光",
+     "prompt_en": "deep purple velvet treasure box, gold corner guards and a gold clasp, warm golden light leaking from the lid seam"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "empty": true
+    }
+   ]
+  },
+  {
+   "id": "K",
+   "title": "卡背 + 五品质卡框",
+   "class": "art",
+   "grid": [
+    3,
+    2
+   ],
+   "ratio": "3:2",
+   "src": "sheet_K_cards.png",
+   "guide": "docs/art/guides/G_K_cards.png",
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "card_back",
+     "out": "art/card_back.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "stretch",
+     "prompt_cn": "卡背：深胡桃木底，金色细花纹边框，正中一枚金色徽章（摊开的书 + 一颗星），左右对称",
+     "prompt_en": "card back: dark walnut base, thin gold filigree border, central gold emblem of an open book with a star, symmetrical"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "card_q1",
+     "out": "art/card_q1.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "window",
+     "meta": {
+      "window": [
+       34,
+       52,
+       144,
+       192
+      ],
+      "tag": [
+       50,
+       12,
+       112,
+       32
+      ],
+      "title": [
+       24,
+       252,
+       164,
+       68
+      ]
+     },
+     "prompt_cn": "盗版卡框：灰色廉价硬纸板，边缘毛糙、整体略歪、复印噪点，左边两颗订书钉",
+     "prompt_en": "pirate-edition frame: cheap grey cardboard, rough torn edges, slightly crooked, photocopy speckle noise, two staples on the left"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "card_q2",
+     "out": "art/card_q2.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "window",
+     "meta": {
+      "window": [
+       34,
+       52,
+       144,
+       192
+      ],
+      "tag": [
+       50,
+       12,
+       112,
+       32
+      ],
+      "title": [
+       24,
+       252,
+       164,
+       68
+      ]
+     },
+     "prompt_cn": "二手卡框：牛皮纸，四角磨损卷边，右下一圈淡咖啡渍，顶部一小段透明胶",
+     "prompt_en": "second-hand frame: kraft brown paper, worn curled corners, a faint coffee ring at the bottom right, a short strip of tape at the top"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "card_q3",
+     "out": "art/card_q3.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "window",
+     "meta": {
+      "window": [
+       34,
+       52,
+       144,
+       192
+      ],
+      "tag": [
+       50,
+       12,
+       112,
+       32
+      ],
+      "title": [
+       24,
+       252,
+       164,
+       68
+      ]
+     },
+     "prompt_cn": "平装卡框：干净的天蓝色纸框，简洁细线装饰",
+     "prompt_en": "paperback frame: clean sky blue paper with simple thin line ornaments"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "card_q4",
+     "out": "art/card_q4.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "window",
+     "meta": {
+      "window": [
+       34,
+       52,
+       144,
+       192
+      ],
+      "tag": [
+       50,
+       12,
+       112,
+       32
+      ],
+      "title": [
+       24,
+       252,
+       164,
+       68
+      ]
+     },
+     "prompt_cn": "精装卡框：深紫色布面精装质感，四角烫金花纹包角",
+     "prompt_en": "hardcover frame: deep purple cloth-bound texture with gold foil corner ornaments"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "card_q5",
+     "out": "art/card_q5.png",
+     "size": [
+      212,
+      332
+     ],
+     "fit": "window",
+     "meta": {
+      "window": [
+       34,
+       52,
+       144,
+       192
+      ],
+      "tag": [
+       50,
+       12,
+       112,
+       32
+      ],
+      "title": [
+       24,
+       252,
+       164,
+       68
+      ]
+     },
+     "prompt_cn": "签名版卡框：华丽金色雕花框，四角镶小宝石，金箔质感，零星细小闪光",
+     "prompt_en": "signed-edition frame: ornate gold filigree frame, small gems at the four corners, gold leaf texture, tiny sparkles"
+    }
+   ]
+  },
+  {
+   "id": "D",
+   "title": "品质贴花",
+   "class": "art",
+   "grid": [
+    3,
+    2
+   ],
+   "ratio": "3:2",
+   "src": "sheet_D_decals.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "decal_staple",
+     "out": "art/decal_staple.png",
+     "size": [
+      18,
+      36
+     ],
+     "fit": "contain",
+     "prompt_cn": "一枚银色订书钉（竖放）",
+     "prompt_en": "a single silver staple, vertical"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "decal_dogear",
+     "out": "art/decal_dogear.png",
+     "size": [
+      48,
+      48
+     ],
+     "fit": "contain",
+     "prompt_cn": "纸张折角：右上角向内折起的米色小三角，带一点阴影",
+     "prompt_en": "paper dog-ear: a small cream triangle folded in at the top-right corner with a soft shade"
+    },
+    {
+     "cell": [
+      1,
+      3
+     ],
+     "name": "decal_coffee",
+     "out": "art/decal_coffee.png",
+     "size": [
+      72,
+      72
+     ],
+     "fit": "contain",
+     "removeBg": "white2alpha",
+     "prompt_cn": "咖啡杯底渍：不规则淡棕色圆环",
+     "prompt_en": "coffee cup ring stain, irregular light brown ring"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "decal_corner",
+     "out": "art/decal_corner.png",
+     "size": [
+      42,
+      42
+     ],
+     "fit": "contain",
+     "prompt_cn": "金色烫金包角：L 形花纹，朝左上方",
+     "prompt_en": "gold foil corner ornament, L-shaped filigree pointing to the top-left"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "decal_seal",
+     "out": "art/decal_seal.png",
+     "size": [
+      66,
+      66
+     ],
+     "fit": "contain",
+     "prompt_cn": "火漆印：红色蜡封，中间金色星形压印，没有字母",
+     "prompt_en": "wax seal: red wax with a gold star emblem in the center, no letters"
+    },
+    {
+     "cell": [
+      2,
+      3
+     ],
+     "name": "decal_tape",
+     "out": "art/decal_tape.png",
+     "size": [
+      84,
+      30
+     ],
+     "fit": "contain",
+     "removeBg": "white2alpha",
+     "prompt_cn": "一截米色和纸胶带，两端撕口",
+     "prompt_en": "a short strip of beige washi tape with torn ends"
+    }
+   ]
+  },
+  {
+   "id": "C1",
+   "title": "书封立绘 · 小说",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_C1_covers.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cover_01",
+     "out": "art/cover_01.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "雨巷来信",
+      "titleId": 1
+     },
+     "prompt_cn": "雨巷来信：细雨中的青石小巷，一把油纸伞，一封信飘在半空，湿地面倒映暖色灯笼",
+     "prompt_en": "Letters from the Rainy Lane: a narrow stone alley in light rain, an oil-paper umbrella, a letter floating in the air, warm lantern light reflected on the wet ground"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "cover_02",
+     "out": "art/cover_02.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "猫的晚餐",
+      "titleId": 2
+     },
+     "prompt_cn": "猫的晚餐：一只橘猫端坐在小餐桌前，盘子里一条鱼，桌上一支蜡烛，温馨厨房",
+     "prompt_en": "The Cat's Supper: an orange cat sitting upright at a tiny dining table, a fish on the plate, a candle, cozy kitchen"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "cover_03",
+     "out": "art/cover_03.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "长夜灯塔",
+      "titleId": 3
+     },
+     "prompt_cn": "长夜灯塔：夜晚悬崖上的灯塔，光束扫过深蓝大海，海上一叶小船",
+     "prompt_en": "The Long-Night Lighthouse: a lighthouse on a cliff at night, its beam sweeping across a deep blue sea, a tiny boat on the water"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "cover_04",
+     "out": "art/cover_04.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "红砖旧梦",
+      "titleId": 4
+     },
+     "prompt_cn": "红砖旧梦：爬满常春藤的红砖老房子，门口一辆旧自行车，窗里透出暖光",
+     "prompt_en": "Old Dreams in Red Brick: an ivy-covered red brick old house, a vintage bicycle by the door, warm light in the window"
+    }
+   ]
+  },
+  {
+   "id": "C2",
+   "title": "书封立绘 · 漫画",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_C2_covers.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cover_05",
+     "out": "art/cover_05.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "勇者便当",
+      "titleId": 5
+     },
+     "prompt_cn": "勇者便当：Q 版小勇者背着剑，双手捧着一个超大便当盒，一脸满足",
+     "prompt_en": "Hero's Bento: a chibi little hero with a sword on the back holding a huge bento box with both hands, happy face"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "cover_06",
+     "out": "art/cover_06.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "喵星特工",
+      "titleId": 6
+     },
+     "prompt_cn": "喵星特工：戴墨镜的猫咪特工手持小道具，漫画速度线背景",
+     "prompt_en": "Agent Meow: a cat secret agent in sunglasses holding a gadget, comic speed lines in the background"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "cover_07",
+     "out": "art/cover_07.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "机甲少女",
+      "titleId": 7
+     },
+     "prompt_cn": "机甲少女：少女驾驶员站在可爱圆润的小机甲旁，动态姿势",
+     "prompt_en": "Mecha Girl: a girl pilot standing beside a cute rounded little mecha, dynamic pose"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "cover_08",
+     "out": "art/cover_08.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "热血球场",
+      "titleId": 8
+     },
+     "prompt_cn": "热血球场：少年跃起扣篮，篮球带着速度线，球场灯光",
+     "prompt_en": "Hot-Blooded Court: a boy leaping for a slam dunk, basketball with speed lines, court lights"
+    }
+   ]
+  },
+  {
+   "id": "C3",
+   "title": "书封立绘 · 科普",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_C3_covers.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cover_09",
+     "out": "art/cover_09.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "星海漫游",
+      "titleId": 9
+     },
+     "prompt_cn": "星海漫游：宇航员漂浮在行星和星云之间，银河漩涡",
+     "prompt_en": "Wandering the Star Sea: an astronaut floating among planets and nebulae, swirling galaxy"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "cover_10",
+     "out": "art/cover_10.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "微观森林",
+      "titleId": 10
+     },
+     "prompt_cn": "微观森林：放大镜下的苔藓世界，小蘑菇、小甲虫、露珠",
+     "prompt_en": "Micro Forest: a moss world under a magnifying glass, tiny mushrooms, a little beetle, dewdrops"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "cover_11",
+     "out": "art/cover_11.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "恐龙日记",
+      "titleId": 11
+     },
+     "prompt_cn": "恐龙日记：友好的小恐龙抱着笔记本，蕨类植物和化石",
+     "prompt_en": "Dinosaur Diary: a friendly little dinosaur hugging a notebook, ferns and fossils around"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "cover_12",
+     "out": "art/cover_12.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "云的秘密",
+      "titleId": 12
+     },
+     "prompt_cn": "云的秘密：天空里形状各异的云朵，一只风筝，天空渐变",
+     "prompt_en": "Secrets of Clouds: clouds of different shapes in the sky, a kite flying, gradient sky"
+    }
+   ]
+  },
+  {
+   "id": "C4",
+   "title": "书封立绘 · 历史",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_C4_covers.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cover_13",
+     "out": "art/cover_13.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "古城砖瓦",
+      "titleId": 13
+     },
+     "prompt_cn": "古城砖瓦：夕阳下的古城墙和城门楼，青砖灰瓦",
+     "prompt_en": "Bricks of the Ancient City: an ancient city wall and gate tower at sunset, grey bricks and tiles"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "cover_14",
+     "out": "art/cover_14.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "丝路驼铃",
+      "titleId": 14
+     },
+     "prompt_cn": "丝路驼铃：沙丘上的骆驼商队，驼铃，落日",
+     "prompt_en": "Camel Bells on the Silk Road: a camel caravan on desert dunes, hanging bells, setting sun"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "cover_15",
+     "out": "art/cover_15.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "老街旧事",
+      "titleId": 15
+     },
+     "prompt_cn": "老街旧事：老街上的店铺招牌（空白）、黄包车和灯笼",
+     "prompt_en": "Tales of the Old Street: an old street with blank shop signs, a rickshaw and lanterns"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "cover_16",
+     "out": "art/cover_16.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "江湖往事",
+      "titleId": 16
+     },
+     "prompt_cn": "江湖往事：竹林薄雾中的独行剑客，水墨点染",
+     "prompt_en": "Tales of the Jianghu: a lone swordsman in a misty bamboo forest, ink wash touches"
+    }
+   ]
+  },
+  {
+   "id": "C5",
+   "title": "书封立绘 · 诗歌",
+   "class": "art",
+   "grid": [
+    2,
+    2
+   ],
+   "ratio": "1:1",
+   "src": "sheet_C5_covers.png",
+   "guide": null,
+   "cells": [
+    {
+     "cell": [
+      1,
+      1
+     ],
+     "name": "cover_17",
+     "out": "art/cover_17.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "晚风集",
+      "titleId": 17
+     },
+     "prompt_cn": "晚风集：黄昏的草地被风吹弯，一条围巾随风飘，几只飞鸟",
+     "prompt_en": "Evening Breeze: wind-swept grass field at dusk, a scarf fluttering in the wind, a few birds"
+    },
+    {
+     "cell": [
+      1,
+      2
+     ],
+     "name": "cover_18",
+     "out": "art/cover_18.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "月光邮差",
+      "titleId": 18
+     },
+     "prompt_cn": "月光邮差：巨大的月亮下骑自行车的邮差，信封在身后飞舞",
+     "prompt_en": "The Moonlight Postman: a postman riding a bicycle under a huge moon, envelopes flying behind"
+    },
+    {
+     "cell": [
+      2,
+      1
+     ],
+     "name": "cover_19",
+     "out": "art/cover_19.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "海边信笺",
+      "titleId": 19
+     },
+     "prompt_cn": "海边信笺：海浪边的漂流瓶，瓶里一封信，贝壳",
+     "prompt_en": "Letters by the Sea: a message in a bottle at the edge of the waves, seashells around"
+    },
+    {
+     "cell": [
+      2,
+      2
+     ],
+     "name": "cover_20",
+     "out": "art/cover_20.png",
+     "size": [
+      216,
+      288
+     ],
+     "fit": "cover",
+     "removeBg": "none",
+     "meta": {
+      "title": "落叶诗",
+      "titleId": 20
+     },
+     "prompt_cn": "落叶诗：秋天落叶飘过一张木长椅，长椅上一支羽毛笔",
+     "prompt_en": "Poems of Falling Leaves: autumn leaves drifting over a wooden bench, a quill pen resting on it"
+    }
+   ]
+  }
+ ]
+}

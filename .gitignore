@@ -71,3 +71,6 @@ CLAUDE.md
 
 # 离线预览图输出（tests/preview.lua + art/render_preview.py）
 /build/
+
+# Python 缓存（art/ 工具脚本）
+__pycache__/
