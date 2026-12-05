@@ -23,6 +23,12 @@ local wrap = {
             W(string.format("FPR %g %g %g %g %s %s", p[1], p[2], p[3], p[4], C(p[5]), C(p[6])))
         elseif p.kind == "L" then
             W(string.format("FPL %g %g %g %g %s %s", p[1], p[2], p[3], p[4], C(p[5]), C(p[6])))
+        elseif p.kind == "I" then
+            local Art = package.loaded["render/Art"]
+            local e = Art and Art._LookupHandle and Art._LookupHandle(p.img)
+            if e then
+                W(string.format("IMG %s %s %g %g %g %g %g", e.file, e.filter or "nearest", p[1], p[2], p[3], p[4], p.a or 1))
+            end
         end
     end,
     nvgFill = function() W("F") end,
@@ -30,6 +36,10 @@ local wrap = {
     nvgGlobalAlpha = function(_, a) W(string.format("GA %g", a)) end,
     nvgSave = function() W("SV") end,
     nvgRestore = function() W("RS") end,
+    nvgTranslate = function(_, x, y) W(string.format("TR %g %g", x, y)) end,
+    nvgScale = function(_, sx, sy) W(string.format("SC %g %g", sx, sy)) end,
+    nvgScissor = function(_, x, y, w, h) W(string.format("SCI %g %g %g %g", x, y, w, h)) end,
+    nvgResetScissor = function() W("RSCI") end,
     nvgFontSize = function(_, s) W("FS " .. s) end,
     nvgTextAlign = function(_, a) W("TA " .. a) end,
     nvgText = function(_, x, y, s) W(string.format("T %g %g %s", x, y, s)) end,

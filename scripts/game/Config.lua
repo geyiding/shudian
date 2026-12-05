@@ -5,7 +5,7 @@
 
 local Config = {}
 
-Config.SAVE_VERSION = 1
+Config.SAVE_VERSION = 2
 
 -- ---------------------------------------------------------------- 开局 / 节奏
 Config.START_COINS = 120
@@ -136,6 +136,66 @@ Config.HAIR_COLORS = { { 58, 40, 32 }, { 30, 26, 24 }, { 150, 92, 46 }, { 222, 1
 Config.SHIRT_COLORS = { { 220, 84, 84 }, { 84, 150, 220 }, { 240, 190, 70 }, { 120, 190, 110 }, { 170, 110, 200 }, { 236, 140, 170 }, { 90, 200, 200 } }
 Config.PANTS_COLORS = { { 60, 70, 110 }, { 70, 60, 50 }, { 40, 40, 48 }, { 110, 96, 80 } }
 Config.SKIN_COLORS = { { 252, 214, 176 }, { 236, 190, 150 }, { 200, 150, 110 } }
+
+-- ---------------------------------------------------------------- 图鉴套装 / 委托 / 装修 / 公告 / 兑换码
+-- 解锁某类别全部 4 本书（任意品质）激活永久套装加成
+Config.GENRE_BONUSES = {
+    [1] = { id = "sell",     val = 0.10, desc = "卖书售价 +10%" },
+    [2] = { id = "rent",     val = 0.15, desc = "借书费 +15%" },
+    [3] = { id = "drink",    val = 0.15, desc = "果汁售价 +15%" },
+    [4] = { id = "spawn",    val = 0.10, desc = "客流 +10%" },
+    [5] = { id = "patience", val = 0.15, desc = "顾客耐心 +15%" },
+}
+
+Config.COLLECT_MILESTONES = {
+    { count = 25,  sell = 0.05, order = 0.05, desc = "收集25种 售/委+5%" },
+    { count = 50,  sell = 0.10, order = 0.10, desc = "收集50种 售/委+10%" },
+    { count = 75,  sell = 0.15, order = 0.15, desc = "收集75种 售/委+15%" },
+    { count = 100, sell = 0.25, order = 0.25, desc = "全图鉴 售/委+25%" },
+}
+
+Config.ORDER_MAX = 3
+Config.ORDER_CLIENTS = {
+    { name = "林阿姨", genres = { 1, 4 }, mult = 1.65, rep = 2, days = 2 },
+    { name = "小周",   genres = { 2, 3 }, mult = 1.55, rep = 2, days = 2 },
+    { name = "陈教授", genres = { 3, 4 }, mult = 1.80, rep = 3, days = 3 },
+    { name = "阿杰",   genres = { 2, 5 }, mult = 1.60, rep = 2, days = 2 },
+    { name = "苏诗人", genres = { 5, 1 }, mult = 1.75, rep = 3, days = 3 },
+    { name = "老王",   genres = { 1, 2, 3, 4, 5 }, mult = 1.85, rep = 4, days = 3 },
+}
+
+Config.DECOR_THEMES = {
+    { id = "classic",   name = "暖灯旧屋", cost = 0,   desc = "经典胡桃木与琥珀灯光",   buffDesc = "经典氛围 无额外加成", buff = {},
+      wall = { 58, 92, 80 }, wallHi = { 68, 106, 92 }, floorA = { 190, 138, 90 }, floorB = { 176, 126, 82 }, rug = { 156, 64, 60 },
+      wash = nil, washA = 0, bulb = { 255, 214, 120 }, swatch = { 162, 108, 66 } },
+    { id = "botanical", name = "绿意花房", cost = 260, desc = "清新草木与柔和漫射光",   buffDesc = "顾客耐心 +15%",       buff = { patience = 0.15 },
+      wall = { 64, 124, 96 }, wallHi = { 82, 146, 114 }, floorA = { 198, 162, 116 }, floorB = { 184, 148, 104 }, rug = { 76, 136, 92 },
+      wash = { 70, 175, 125 }, washA = 18, bulb = { 150, 240, 180 }, swatch = { 82, 176, 96 } },
+    { id = "midnight",  name = "星空夜读", cost = 420, desc = "安静靛蓝幕布与星光角落", buffDesc = "座位与借书 +20%",     buff = { seat = 0.20, rent = 0.20 },
+      wall = { 38, 48, 86 }, wallHi = { 54, 68, 116 }, floorA = { 134, 104, 84 }, floorB = { 122, 94, 76 }, rug = { 70, 80, 148 },
+      wash = { 48, 72, 168 }, washA = 24, bulb = { 160, 210, 255 }, swatch = { 72, 138, 220 } },
+    { id = "retro",     name = "复古唱片", cost = 680, desc = "焦糖暖调与怀旧唱片墙",   buffDesc = "卖书与果汁 +12%",     buff = { sell = 0.12, drink = 0.12 },
+      wall = { 104, 56, 46 }, wallHi = { 126, 70, 56 }, floorA = { 168, 108, 68 }, floorB = { 154, 96, 60 }, rug = { 176, 96, 44 },
+      wash = { 220, 140, 60 }, washA = 20, bulb = { 255, 196, 90 }, swatch = { 214, 130, 52 } },
+}
+
+Config.NOTICE_VERSION = 2
+Config.NOTICES = {
+    { ver = 2, title = "v0.2 暖灯书店扩建", lines = {
+        "1. 20本绘本封面 + 五品质精致卡框上线",
+        "2. 书库新增 图鉴收集加成 与 熟客委托",
+        "3. 升级新增 4套装修主题 与 属性增益",
+        "4. 实装 爵士BGM 与 全套店内操作音效",
+        "5. 设置新增 公告 / 兑换码 / 日营收排行",
+    } },
+}
+
+Config.REDEEM_CODES = {
+    SHUYE2026 = { coins = 120, desc = "启动金币 +120" },
+    BOOKDAY   = { coins = 80,  books = { "9:4" }, desc = "金币+80 赠精装星海漫游" },
+    JUICE666  = { coins = 100, rep = 5, desc = "金币+100 口碑+5" },
+    VIPREAD   = { coins = 150, books = { "18:4" }, desc = "金币+150 赠精装月光邮差" },
+}
 
 -- ---------------------------------------------------------------- 工具
 function Config.Find(list, id)

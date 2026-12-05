@@ -75,8 +75,44 @@ function nvgText(vg, x, y, s)
     texts[s] = true
 end
 function nvgGlobalCompositeOperation(vg, op) check("nvgGlobalCompositeOperation", vg, op) end
+function nvgTranslate(vg, x, y) check("nvgTranslate", vg, x, y) end
+function nvgScale(vg, sx, sy) check("nvgScale", vg, sx, sy) end
+function nvgScissor(vg, x, y, w, h) check("nvgScissor", vg, x, y, w, h) end
+function nvgResetScissor(vg) check("nvgResetScissor", vg) end
+
 NVG_ALIGN_LEFT, NVG_ALIGN_CENTER, NVG_ALIGN_RIGHT, NVG_ALIGN_TOP = 1, 2, 4, 8
 NVG_LIGHTER, NVG_SOURCE_OVER = 6, 0
+NVG_IMAGE_GENERATE_MIPMAPS, NVG_IMAGE_REPEATX, NVG_IMAGE_REPEATY, NVG_IMAGE_FLIPY, NVG_IMAGE_PREMULTIPLIED, NVG_IMAGE_NEAREST = 1, 2, 4, 8, 16, 32
+
+local nextImgId = 0
+local IMG_PAINT = { kind = "I", 0, 0, 0, 0, img = 0, a = 1 }
+H.artMode = "none"
+H.imgPatternCalls = 0
+function nvgCreateImage(vg, path, flags)
+    check("nvgCreateImage", vg, path)
+    if H.artMode == "none" then return 0 end
+    if H.artMode == "disk" then
+        local f = io.open("assets/" .. path, "rb") or io.open(path, "rb")
+        if not f then return 0 end
+        f:close()
+    end
+    nextImgId = nextImgId + 1
+    return nextImgId
+end
+function nvgImagePattern(vg, ox, oy, ex, ey, angle, image, alpha)
+    check("nvgImagePattern", vg, ox, oy, ex, ey, angle, image, alpha)
+    H.imgPatternCalls = H.imgPatternCalls + 1
+    IMG_PAINT[1], IMG_PAINT[2], IMG_PAINT[3], IMG_PAINT[4] = ox, oy, ex, ey
+    IMG_PAINT.img, IMG_PAINT.a = image, alpha
+    return IMG_PAINT
+end
+function nvgImagePatternTinted(vg, ox, oy, ex, ey, angle, image, color)
+    check("nvgImagePatternTinted", vg, ox, oy, ex, ey, angle, image, color)
+    H.imgPatternCalls = H.imgPatternCalls + 1
+    IMG_PAINT[1], IMG_PAINT[2], IMG_PAINT[3], IMG_PAINT[4] = ox, oy, ex, ey
+    IMG_PAINT.img, IMG_PAINT.a = image, (color and color[4] or 255) / 255
+    return IMG_PAINT
+end
 
 -- ---------------- 引擎全局桩 ----------------
 graphics = { windowTitle = "", GetWidth = function() return 1080 end, GetHeight = function() return 2340 end }
@@ -98,9 +134,9 @@ function File(name, mode)
 end
 
 -- 云变量桩：mode = ok / error / hang（不回调，测看门狗）
-local cloud = { values = {}, iscores = {}, mode = "ok", pending = {}, gets = 0, sets = 0 }
+local cloud = { userId = 1001, values = {}, iscores = {}, ranks = {}, mode = "ok", pending = {}, gets = 0, sets = 0 }
 local function MakeCloud()
-    local api = {}
+    local api = { userId = cloud.userId }
     function api:BatchGet()
         local keys, b = {}, {}
         function b:Key(k) keys[#keys + 1] = k return self end
@@ -124,14 +160,62 @@ local function MakeCloud()
             cloud.sets = cloud.sets + 1
             if cloud.mode == "ok" then
                 for _, o in ipairs(ops) do
-                    if o[1] == "v" then cloud.values[o[2]] = o[3] else cloud.iscores[o[2]] = o[3] end
+                    if o[1] == "v" then
+                        cloud.values[o[2]] = o[3]
+                    else
+                        cloud.iscores[o[2]] = o[3]
+                        cloud.ranks[o[2]] = cloud.ranks[o[2]] or {}
+                        local found = false
+                        for _, r in ipairs(cloud.ranks[o[2]]) do
+                            if r.userId == cloud.userId then r.val = o[3] found = true break end
+                        end
+                        if not found then
+                            cloud.ranks[o[2]][#cloud.ranks[o[2]] + 1] = { userId = cloud.userId, val = o[3] }
+                        end
+                    end
                 end
-                cloud.pending[#cloud.pending + 1] = function() ev.ok() end
-            elseif cloud.mode == "error" then
+                if ev and ev.ok then cloud.pending[#cloud.pending + 1] = function() ev.ok() end end
+            elseif cloud.mode == "error" and ev and ev.error then
                 cloud.pending[#cloud.pending + 1] = function() ev.error(500, "boom") end
             end
         end
         return b
+    end
+    function api:GetRankList(key, start, count, orderAsc, ev)
+        if cloud.mode == "error" then
+            if ev and ev.error then cloud.pending[#cloud.pending + 1] = function() ev.error(500, "boom") end end
+            return
+        end
+        if cloud.mode ~= "ok" then return end
+        local list = {}
+        for _, r in ipairs(cloud.ranks[key] or {}) do
+            list[#list + 1] = { userId = r.userId, iscore = { [key] = r.val } }
+        end
+        table.sort(list, function(a, b)
+            local av, bv = a.iscore[key], b.iscore[key]
+            return orderAsc and (av < bv) or (av > bv)
+        end)
+        local sliced = {}
+        for i = (start or 0) + 1, math.min(#list, (start or 0) + (count or 10)) do
+            sliced[#sliced + 1] = list[i]
+        end
+        if ev and ev.ok then cloud.pending[#cloud.pending + 1] = function() ev.ok(sliced) end end
+    end
+    function api:GetUserRank(uid, key, ev)
+        if cloud.mode ~= "ok" then
+            if cloud.mode == "error" and ev and ev.error then
+                cloud.pending[#cloud.pending + 1] = function() ev.error(500, "boom") end
+            end
+            return
+        end
+        local list = {}
+        for _, r in ipairs(cloud.ranks[key] or {}) do list[#list + 1] = r end
+        table.sort(list, function(a, b) return a.val > b.val end)
+        local rank, val = nil, 0
+        for i, r in ipairs(list) do
+            if r.userId == uid then rank, val = i, r.val break end
+        end
+        if ev and ev.ok then cloud.pending[#cloud.pending + 1] = function() ev.ok(rank, val) end end
     end
     return api
 end

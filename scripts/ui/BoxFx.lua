@@ -14,8 +14,10 @@
 local UI = require("urhox-libs/UI")
 local Config = require("game/Config")
 local State = require("game/State")
+local Audio = require("game/Audio")
 local Pix = require("render/Pix")
 local Sprites = require("render/Sprites")
+local Art = require("render/Art")
 
 local floor, sin, cos, random, max, min, pi = math.floor, math.sin, math.cos, math.random, math.max, math.min, math.pi
 local C = Pix.C
@@ -26,9 +28,10 @@ local T_CHARGE = 1.5
 local T_BURST = 0.35
 local T_FLY = 0.4
 local T_FLIP = 0.26
-local CARD_W, CARD_H, CARD_GAP = 106, 150, 8      -- 三张卡占满 334/360 宽，书封 5 倍
+local CARD_W, CARD_H, CARD_GAP = 106, 166, 8      -- 三张卡占满 334/360 宽，3:4 书封 72×96
 local MAX_P = 180
 
+local CARD_ART = { "card_q1", "card_q2", "card_q3", "card_q4", "card_q5" }
 local TIER_COL = { C.cream, C.cream, Pix.Q[3], Pix.Q[4], Pix.Q[5] }
 local SUSPENSE = { 0.12, 0.12, 0.2, 0.6, 1.0 }       -- 翻牌前颤抖时长（按品质）
 local CONFETTI = { C.red, C.gold, C.blue, C.green, C.purple, C.cream }
@@ -39,7 +42,7 @@ local COL_STAMP = { 200, 80, 70 }
 -- 横幅面板参数（按品质预建，渲染时不分配）
 local BANNER_OPT = {}
 for q = 1, 5 do
-    BANNER_OPT[q] = { frame = Pix.Q[q], frameHi = C.white, fill = C.ink, fillLo = C.ink }
+    BANNER_OPT[q] = { frame = Pix.Q[q], frameHi = C.white, fill = C.ink, fillLo = C.ink, art = "ui_banner" }
 end
 
 -- 粒子种类
@@ -81,9 +84,17 @@ function BoxFx:Play(boxId, results)
     self.t = 0
     self.phase = "charge"
     self.best = 1
-    for _, r in ipairs(results) do
-        local _, q = State.BookInfo(r.key)
-        if q and q.id > self.best then self.best = q.id end
+    local box = Config.Find(Config.BOXES, boxId)
+    self.againLabel = "再开 ¥" .. (box and box.cost or 0)
+    Art.Warm("card_back")
+    Art.Warm(Sprites.BOX_ART[boxId])
+    for i, r in ipairs(results) do
+        local title, q = State.BookInfo(r.key)
+        if title then Art.Warm(Sprites.COVER_ART[title.id]) end
+        if q then
+            Art.Warm(CARD_ART[q.id])
+            if q.id > self.best then self.best = q.id end
+        end
     end
     -- 升色节奏：最好品质越高，升级次数越多
     self.tierSteps = {}
@@ -102,9 +113,11 @@ function BoxFx:Play(boxId, results)
         c.revealAt = 99
         c.flipAt = 99
         c.show = results[i] ~= nil
+        c.priceStr = c.show and ("¥" .. State.BookPrice(results[i].key)) or ""
     end
     self.done = false
     self:Show()
+    Audio.Play("box_charge", 0.75)
     print(string.format("[BoxFx] 开盒 #%d，最好品质 %d", boxId, self.best))
 end
 
@@ -136,6 +149,7 @@ function BoxFx:StartBurst()
     self.burstT = 0
     self.flash = 1
     self.shake = 0.25
+    Audio.Play("box_open", 0.9)
     local tc = TIER_COL[self.best]
     self:Burst(K_CONF, self.cx, self.cy, 50, 260, 1.4)
     self:Burst(K_SPARK, self.cx, self.cy, 20, 200, 0.8, tc)
@@ -184,6 +198,8 @@ function BoxFx:Reveal(i, quick)
             self.signedT = 0
         end
     end
+    if q >= 4 and not quick then Audio.Play("rare", 0.95)
+    elseif not quick then Audio.Play("page", 0.65) end
     if q >= 3 and (self.bannerQ == nil or q >= self.bannerQ) then
         self.bannerQ, self.bannerT = q, 0
     end
@@ -322,12 +338,41 @@ local function EaseOutBack(x)
 end
 
 function BoxFx:DrawCardBack(nvg, x, y, w, h)
+    if Art.Draw(nvg, "card_back", x, y, w, h) then return end
     Pix.Rect(nvg, x, y, w, h, C.ink)
     Pix.Rect(nvg, x + 2, y + 2, w - 4, h - 4, C.wood2)
     if w > 20 then
         Pix.Frame(nvg, x + 5, y + 5, w - 10, h - 10, C.gold, 255, 1)
         for k = 0, 3 do Pix.Rect(nvg, x + 8, y + 14 + k * 38, w - 16, 1, C.wood1) end
         Pix.TextOutline(nvg, x + w / 2, y + h / 2 - 12, "?", 24, C.goldHi, "center")
+    end
+end
+
+local function DrawSweepAndSig(nvg, cx, cy, cw, ch, q, t, fxT)
+    if q >= 4 then
+        local period = (q == 5) and 1.4 or 2.2
+        local ph = (t % period) / period
+        local sx = cx - 20 + ph * (cw + 40)
+        if nvgScissor and nvgResetScissor then
+            nvgScissor(nvg, cx, cy, cw, ch)
+            Pix.RectF(nvg, sx, cy, 6, ch, C.white, 110)
+            Pix.RectF(nvg, sx + 9, cy, 3, ch, C.white, 70)
+            nvgResetScissor(nvg)
+        elseif sx > cx and sx < cx + cw - 8 then
+            Pix.RectF(nvg, sx, cy, 4, ch, C.white, 110)
+            Pix.RectF(nvg, sx + 6, cy, 2, ch, C.white, 70)
+        end
+    end
+    if q == 5 then
+        local k = cw / 72
+        local prog = min(1, max(0, fxT - 0.2) / 0.8)
+        local px0, py0 = cx + 8 * k, cy + 80 * k
+        local drawn = floor(prog * 8)
+        for step = 0, drawn - 1 do
+            local sx = px0 + step * 5 * k
+            local sy = py0 + floor(sin(step * 1.7) * 3 * k)
+            Pix.RectF(nvg, sx, sy, 5 * k, max(2, 2 * k), C.textDk)
+        end
     end
 end
 
@@ -338,11 +383,30 @@ function BoxFx:DrawCardFace(nvg, i, x, y, w, h, full)
     if not title then return end
     local q = quality.id
     local qc = Pix.Q[q]
-    Pix.Rect(nvg, x, y, w, h, C.ink)
-    Pix.Rect(nvg, x + 2, y + 2, w - 4, h - 4, qc)
-    Pix.Rect(nvg, x + 5, y + 5, w - 10, h - 10, C.ink)
-    Pix.Rect(nvg, x + 6, y + 6, w - 12, h - 12, C.paper)
+    local frameName = CARD_ART[q]
+    local hasFrame = Art.Has(frameName)
+    local kx, ky = w / CARD_W, h / CARD_H
+    local tilt = (full and q == 1 and c.fxT < 0.5) and floor(sin(c.fxT * 40) * 2) or 0
+    local float = (full and q == 5) and floor(sin(self.t * 3) * 2) or 0
+    local cx, cy, cw, ch = x + 17 * kx + tilt, y + 26 * ky + float, 72 * kx, 96 * ky
+
+    local drewFrame = false
+    if hasFrame then
+        Sprites.Cover(nvg, r.key, cx - 2 * kx, cy - 2 * ky, cw + 4 * kx, ch + 4 * ky, self.t)
+        if full then DrawSweepAndSig(nvg, cx, cy, cw, ch, q, self.t, c.fxT) end
+        drewFrame = Art.Draw(nvg, frameName, x, y, w, h)
+    end
+    if not drewFrame then
+        Pix.Rect(nvg, x, y, w, h, C.ink)
+        Pix.Rect(nvg, x + 2, y + 2, w - 4, h - 4, qc)
+        Pix.Rect(nvg, x + 5, y + 5, w - 10, h - 10, C.ink)
+        Pix.Rect(nvg, x + 6, y + 6, w - 12, h - 12, C.paper)
+        if not full then return end
+        Sprites.Cover(nvg, r.key, cx, cy, cw, ch, self.t)
+        DrawSweepAndSig(nvg, cx, cy, cw, ch, q, self.t, c.fxT)
+    end
     if not full then return end
+
     -- 签名版：边框跑马灯
     if q == 5 then
         local k = floor(self.t * 12)
@@ -359,37 +423,12 @@ function BoxFx:DrawCardFace(nvg, i, x, y, w, h, full)
     end
     -- 品质标签
     local tag = quality.name
-    local tw = Pix.TextWidth(tag, 12) + 8
-    Pix.Rect(nvg, x + (w - tw) / 2, y + 8, tw, 16, qc)
-    Pix.Text(nvg, x + w / 2, y + 10, tag, 12, (q == 5 or q == 3) and C.textDk or C.text, "center", 255, q ~= 5 and q ~= 3)
-    -- 书封（最大化：卡面宽度 - 边距）
-    local s = max(2, floor((w - 20) / 16))
-    local bx, by = x + (w - 16 * s) / 2, y + 28
-    local tilt = 0
-    if q == 1 and c.fxT < 0.5 then tilt = floor(sin(c.fxT * 40) * 2) end
-    local float = (q == 5) and floor(sin(self.t * 3) * 2) or 0
-    Sprites.Book(nvg, bx + tilt, by + float, s, r.key, self.t)
-    -- 扫光（精装 / 签名）
-    if q >= 4 then
-        local period = (q == 5) and 1.4 or 2.2
-        local ph = (self.t % period) / period
-        local sx = bx - 20 + ph * (16 * s + 40)
-        if sx > bx and sx < bx + 16 * s - 6 then
-            Pix.RectF(nvg, sx, by + float + s, 4, 14 * s - s, C.white, 110)
-            Pix.RectF(nvg, sx + 6, by + float + s, 2, 14 * s - s, C.white, 70)
-        end
-    end
-    -- 签名逐笔出现
-    if q == 5 then
-        local prog = min(1, max(0, c.fxT - 0.2) / 0.8)
-        local px0, py0 = bx + 2 * s, by + float + 13 * s
-        local pts = 8
-        local drawn = floor(prog * pts)
-        for k = 0, drawn - 1 do
-            local sx = px0 + k * s * 1.4
-            local sy = py0 + floor(sin(k * 1.7) * s * 0.8)
-            Pix.RectF(nvg, sx, sy, s * 1.4, max(2, s * 0.5), C.textDk)
-        end
+    if drewFrame then
+        Pix.Text(nvg, x + w / 2, y + 9 * ky, tag, 12, C.textDk, "center", 255, false)
+    else
+        local tw = Pix.TextWidth(tag, 12) + 8
+        Pix.Rect(nvg, x + (w - tw) / 2, y + 8, tw, 16, qc)
+        Pix.Text(nvg, x + w / 2, y + 10, tag, 12, (q == 5 or q == 3) and C.textDk or C.text, "center", 255, q ~= 5 and q ~= 3)
     end
     -- 盗版章
     if q == 1 then
@@ -398,10 +437,8 @@ function BoxFx:DrawCardFace(nvg, i, x, y, w, h, full)
         Pix.TextOutline(nvg, x + w - 22, y + 30, "盗", size, COL_STAMP, "center", floor(220 * k))
     end
     -- 书名 + 售价
-    Pix.Text(nvg, x + w / 2, y + h - 34, title.name, 12, C.textDk, "center", 255, false)
-    local price = State.BookPrice(r.key)
-    local ps = "¥" .. price
-    Pix.Text(nvg, x + w / 2, y + h - 20, ps, 12, C.amberDk, "center", 255, false)
+    Pix.Text(nvg, x + w / 2, y + 130 * ky, title.name, 12, C.textDk, "center", 255, false)
+    Pix.Text(nvg, x + w / 2, y + 146 * ky, c.priceStr, 12, C.amberDk, "center", 255, false)
     -- NEW
     if r.isNew then
         Pix.Rect(nvg, x + w - 30, y - 6, 32, 16, C.ink)
@@ -412,6 +449,7 @@ end
 
 function BoxFx:Render(nvg)
     if not self.active then return end
+    Art.Tick(nvg)
     local l = self:GetAbsoluteLayout()
     self.cx = l.x + l.w / 2
     self.cy = l.y + l.h * 0.42
@@ -534,7 +572,7 @@ function BoxFx:Render(nvg)
             local d1 = Pix.Button(nvg, x1, by, bw, bh, "normal", false)
             Pix.Text(nvg, x1 + bw / 2, by + 14 + d1, "收下", 12, C.text, "center")
             local d2 = Pix.Button(nvg, x2, by, bw, bh, canAgain and "primary" or "disabled", false)
-            local label = canAgain and ("再开 ¥" .. (box and box.cost or 0)) or "金币不足"
+            local label = canAgain and self.againLabel or "金币不足"
             Pix.Text(nvg, x2 + bw / 2, by + 14 + d2, label, 12, C.text, "center")
             local h1, h2 = self.hits.collect, self.hits.again
             h1.x, h1.y, h1.w, h1.h = x1, by, bw, bh

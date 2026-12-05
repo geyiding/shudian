@@ -10,6 +10,7 @@ local Config = require("game/Config")
 local State = require("game/State")
 local World = require("game/World")
 local Save = require("game/Save")
+local Audio = require("game/Audio")
 local Pix = require("render/Pix")
 local SceneView = require("render/SceneView")
 local Hud = require("ui/Hud")
@@ -58,10 +59,12 @@ function Start()
     World.Init({
         onOpenShelf = function(i) Hud.OpenShelf(i) end,
         onDayEnd = function()
+            Save.SubmitDailyRevenue(State.TodayRevenue(), State.data.bestRev)
             Hud.OpenSummary()
             Hud.SaveNow(true)
         end,
         onToast = function(msg) Hud.Toast(msg) end,
+        onSfx = function(name, gain) Audio.Play(name, gain, 0.04) end,
     })
 
     scene_ = SceneView { flexGrow = 1, flexBasis = 0, width = "100%" }
@@ -70,6 +73,7 @@ function Start()
     -- 读档：本地 + 云端领先对比；无本地档且云读取失败时由 Hud 弹窗处理
     Save.Boot({
         onLoaded = function(source)
+            Audio.SyncPrefs(Save.prefs)
             World.Reset()
             if State.data.dayTime >= Config.DAY_LENGTH then
                 -- 上次在结算页退出：直接回到结算
@@ -83,6 +87,7 @@ function Start()
         onCloudFail = function() Hud.OpenCloudFail() end,
         onToast = function(msg) Hud.Toast(msg) end,
     })
+    Audio.Init(Save.prefs)
 
     SubscribeToEvent("Update", "HandleUpdate")
     -- 切后台：立即存本地（云端在允许时一起存）；不支持该事件的平台不会触发
@@ -92,6 +97,7 @@ end
 
 function Stop()
     if Save.status == "ready" then Save.SaveLocal(World.InFlightBooks()) end
+    Audio.Stop()
     UI.Shutdown()
 end
 

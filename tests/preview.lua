@@ -7,13 +7,18 @@
 -- ============================================================================
 
 local H = dofile("tests/harness.lua")
+H.artMode = "disk"
 local State, World, Map, Hud, Config = H.State, H.World, H.Map, H.Hud, H.Config
 local Step, RenderAll, Bot, ClickModal = H.Step, H.RenderAll, H.Bot, H.ClickModal
 local scene, modal, boxfx = H.scene, H.modal, H.boxfx
 math.randomseed(7)
 
 local OUT = "build/preview/"
-os.execute("mkdir -p " .. OUT)
+if package.config:sub(1, 1) == "\\" then
+    os.execute('if not exist "build\\preview" mkdir "build\\preview"')
+else
+    os.execute("mkdir -p " .. OUT)
+end
 
 -- 录制：包一层全局 nvg 函数（tests/recorder.lua）
 local Rec = dofile("tests/recorder.lua")
@@ -124,6 +129,49 @@ for _ = 1, 60 * 40 do
 end
 Step(0.5)
 Shot("14_summary")
+
+-- 15 封面合集：20 书名 × 5 品质
+local Sprites = require("render/Sprites")
+local Pix = H.Pix
+Rec.Begin()
+Pix.Rect(H.vg, 0, 0, H.SW, H.SH, { 30, 22, 18, 255 })
+for q = 1, 5 do
+    Pix.Text(H.vg, 64 + (q - 1) * 58 + 12, 8, Config.QUALITIES[q].name, 12, { 244, 232, 200, 255 }, NVG_ALIGN_CENTER)
+end
+for t = 1, #Config.TITLES do
+    local y = 26 + (t - 1) * 37
+    Pix.Text(H.vg, 8, y + 10, string.format("%02d", t), 12, { 200, 184, 154, 255 })
+    for q = 1, 5 do
+        local x = 64 + (q - 1) * 58
+        Sprites.Cover(H.vg, State.MakeKey(t, q), x, y, 24, 32, 0)
+    end
+end
+Rec.Save(OUT .. "15_covers.cmd", H.SW, H.SH)
+shots[#shots + 1] = "15_covers"
+print("[preview] 15_covers")
+
+-- 16~20 新增系统弹窗预览
+Hud.CloseModal()
+World.phase = "open"
+for id = 1, 6 do State.data.collection[State.MakeKey(id, 4)] = true end
+State.InvAdd("9:4", 1)
+Hud.OpenBooks()
+ClickModal("tab", 2)
+Shot("16_compendium")
+ClickModal("tab", 3)
+Shot("17_orders")
+Hud.CloseModal()
+Hud.OpenUpgrade()
+ClickModal("tab", 2)
+Shot("18_decor")
+Hud.CloseModal()
+State.RecordDayRevenue(320)
+Hud.OpenSettings()
+ClickModal("tab", 3)
+Shot("19_redeem")
+ClickModal("tab", 4)
+Shot("20_leaderboard")
+Hud.CloseModal()
 
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))

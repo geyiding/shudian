@@ -348,6 +348,75 @@ function Save.ResetAll(extraBooks)
     end
 end
 
+-- ---------------------------------------------------------------- 排行榜（日营业额 / 历史最高）
+function Save.DailyRevKey()
+    local ds = (os and os.date) and os.date("%Y%m%d") or "today"
+    return "shudian_rev_" .. ds
+end
+Save.BEST_REV_KEY = "shudian_best_rev"
+
+function Save.SubmitDailyRevenue(rev, bestRev)
+    if not clientCloud or not Save.cloudReady then return end
+    rev = math.max(0, math.floor(tonumber(rev) or 0))
+    bestRev = math.max(rev, math.floor(tonumber(bestRev) or 0))
+    local dayKey = Save.DailyRevKey()
+    pcall(function()
+        clientCloud:BatchSet()
+            :SetInt(dayKey, rev)
+            :SetInt(Save.BEST_REV_KEY, bestRev)
+            :Save("书店日营业额", { ok = function() end, error = function() end })
+    end)
+end
+
+-- mode: "daily" | "best"; done(ok, list, myRank, myScore)
+function Save.FetchLeaderboard(mode, done)
+    if not clientCloud then
+        if done then done(false, {}) end
+        return
+    end
+    local key = (mode == "best") and Save.BEST_REV_KEY or Save.DailyRevKey()
+    local ok, err = pcall(function()
+        clientCloud:GetRankList(key, 0, 10, false, {
+            ok = function(rankList)
+                local out = {}
+                local uid = clientCloud.userId
+                for i, item in ipairs(rankList or {}) do
+                    local id = item.userId or item.player or i
+                    local sc = item.iscore and item.iscore[key] or 0
+                    out[i] = {
+                        rank = i,
+                        uid = id,
+                        score = math.floor(tonumber(sc) or 0),
+                        isMe = (uid ~= nil and id == uid),
+                    }
+                end
+                if uid and clientCloud.GetUserRank then
+                    pcall(function()
+                        clientCloud:GetUserRank(uid, key, {
+                            ok = function(r, s)
+                                if done then done(true, out, r, s and math.floor(tonumber(s) or 0) or nil) end
+                            end,
+                            error = function()
+                                if done then done(true, out, nil, nil) end
+                            end,
+                        })
+                    end)
+                elseif done then
+                    done(true, out, nil, nil)
+                end
+            end,
+            error = function(code, reason)
+                print("[Save] 排行榜获取失败 " .. tostring(code) .. " " .. tostring(reason))
+                if done then done(false, {}) end
+            end,
+        })
+    end)
+    if not ok then
+        print("[Save] 排行榜异常 " .. tostring(err))
+        if done then done(false, {}) end
+    end
+end
+
 -- ---------------------------------------------------------------- 每帧（dt 已钳制）
 -- running：局内且未暂停；getExtra：返回在途书列表的函数（只在真正存档时调用）
 function Save.Update(dt, running, getExtra)

@@ -7,6 +7,7 @@
 -- ============================================================================
 
 local Pix = {}
+local Art = require("render/Art")
 Pix.strict = false
 
 local floor = math.floor
@@ -192,9 +193,20 @@ end
 
 -- ---------------------------------------------------------------- UI 组件
 local NO_OPT = {}          -- 省略 opt 时用的共享空表（不每帧新建）
+local BTN_ART = {
+    normal   = "ui_btn_normal",
+    primary  = "ui_btn_primary",
+    danger   = "ui_btn_danger",
+    disabled = "ui_btn_disabled",
+}
+
 -- 纸面板：黑描边（切角）→ 木框 → 米黄纸面；accent 为顶部强调色条
 function Pix.Panel(nvg, x, y, w, h, opt)
     opt = opt or NO_OPT
+    if opt.art then
+        local a = opt.alpha and (opt.alpha / 255) or 1
+        if Art.Nine(nvg, opt.art, x, y, w, h, a) then return end
+    end
     x, y, w, h = floor(x), floor(y), floor(w), floor(h)
     local frame = opt.frame or C.wood2
     Rect(nvg, x + 1, y, w - 2, h, C.ink, opt.alpha)
@@ -213,6 +225,8 @@ end
 -- 深色小药丸（HUD 资源条）
 function Pix.Pill(nvg, x, y, w, h, opt)
     opt = opt or NO_OPT
+    local a = opt.alpha and (opt.alpha / 255) or 1
+    if Art.Nine(nvg, opt.art or "ui_pill", x, y, w, h, a) then return end
     x, y, w, h = floor(x), floor(y), floor(w), floor(h)
     Rect(nvg, x + 1, y, w - 2, h, C.ink)
     Rect(nvg, x, y + 1, w, h - 2, C.ink)
@@ -228,6 +242,19 @@ local DOT_HI = { 255, 180, 170 }
 
 -- 按钮；kind: "normal" | "primary" | "danger" | "disabled"；按下时面下沉 2px，返回偏移
 function Pix.Button(nvg, x, y, w, h, kind, pressed)
+    local dy = pressed and 2 or 0
+    local artName = BTN_ART[kind] or "ui_btn_normal"
+    local meta = Art.Meta(artName)
+    if meta then
+        local ok
+        if pressed then
+            local lip = meta.lip or 3
+            ok = Art.Nine(nvg, artName, x, y + 2, w, h - 2, 1, meta.h - lip)
+        else
+            ok = Art.Nine(nvg, artName, x, y, w, h, 1)
+        end
+        if ok then return dy end
+    end
     x, y, w, h = floor(x), floor(y), floor(w), floor(h)
     local face, hi, lo
     if kind == "primary" then
@@ -239,7 +266,6 @@ function Pix.Button(nvg, x, y, w, h, kind, pressed)
     else
         face, hi, lo = C.wood3, C.wood4, C.wood1
     end
-    local dy = pressed and 2 or 0
     Rect(nvg, x + 1, y + 2, w - 2, h - 2, C.ink)
     Rect(nvg, x, y + 3, w, h - 4, C.ink)
     if not pressed then Rect(nvg, x + 1, y + h - 4, w - 2, 3, lo) end
@@ -265,6 +291,7 @@ end
 
 -- 红点
 function Pix.Dot(nvg, x, y)
+    if Art.DrawScaled(nvg, "ui_dot", x - 4, y - 4, 1) then return end
     Rect(nvg, x - 2, y - 3, 5, 7, C.ink)
     Rect(nvg, x - 3, y - 2, 7, 5, C.ink)
     Rect(nvg, x - 2, y - 2, 5, 5, C.red)

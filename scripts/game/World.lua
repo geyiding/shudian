@@ -78,6 +78,9 @@ end
 local function Toast(msg)
     if World.cb.onToast then World.cb.onToast(msg) end
 end
+local function Sfx(name, gain)
+    if World.cb.onSfx then World.cb.onSfx(name, gain) end
+end
 
 -- ---------------------------------------------------------------- 飘字池
 local FLOAT_POOL = 24
@@ -310,7 +313,8 @@ end
 local function SpawnInterval()
     local rep = State.data.rep
     local base = Config.SPAWN_BASE * (1 - rep / 100 * Config.SPAWN_REP_CUT)
-    return base / (1 + Config.SIGN_FACTOR * State.Level("sign"))
+    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign")) * (1 + State.Bonuses().spawn)
+    return base / mult
 end
 
 local function MaxCustomers()
@@ -482,6 +486,7 @@ local function Spawn()
     end
     World.customers[#World.customers + 1] = cust
     World.Emit("enter", door[1] + 0.5, door[2] + 0.5)
+    Sfx("doorbell", 0.55)
     print(string.format("[World] 顾客#%d %s 意图=%s 书架=%s", cust.uid, cust.type.name, cust.intent, tostring(i)))
 end
 World.Spawn = Spawn
@@ -524,8 +529,9 @@ local function UpdateCustomer(cust, dt)
                 SetBubble(cust, cust.intent == "buy" and "buy" or "rent")
                 World.queue[#World.queue + 1] = cust
                 cust.qc, cust.qr = nil, nil
-                cust.patience = Config.QUEUE_PATIENCE
-                cust.patienceMax = Config.QUEUE_PATIENCE
+                local pat = Config.QUEUE_PATIENCE * (1 + State.Bonuses().patience)
+                cust.patience = pat
+                cust.patienceMax = pat
                 RetargetQueue()
             end
         end
@@ -557,8 +563,9 @@ local function UpdateCustomer(cust, dt)
             cust.drink = Pick(menu).id
             cust.drinkServed = false
             cust.drinkAssigned = false
-            cust.patience = Config.DRINK_PATIENCE
-            cust.patienceMax = Config.DRINK_PATIENCE
+            local pat = Config.DRINK_PATIENCE * (1 + State.Bonuses().patience)
+            cust.patience = pat
+            cust.patienceMax = pat
             SetBubble(cust, "drink")
             World.orders[#World.orders + 1] = cust
         end
@@ -571,7 +578,7 @@ local function UpdateCustomer(cust, dt)
         else
             cust.timer = cust.timer - dt
             if cust.timer <= 0 then
-                local got = State.Earn(Config.SEAT_FEE, "seat")
+                local got = State.Earn(State.SeatFee(), "seat")
                 local text = "+" .. got
                 if cust.book and math.random() < Config.READ_BUY_CHANCE
                     and State.BookPrice(cust.book) <= cust.type.budget then
@@ -581,6 +588,7 @@ local function UpdateCustomer(cust, dt)
                 end
                 World.AddFloat(cust.x, cust.y - 1.2, text, "gold")
                 World.Emit("coin", cust.x, cust.y - 0.6, 3)
+                Sfx("coin", 0.6)
                 State.AddRep(Config.REP_SERVED)
                 State.CountServed(true)
                 Leave(cust, "happy")
@@ -631,6 +639,7 @@ local function UpdateCheckout(dt)
         World.AddFloat(fx, fy, "+" .. got, "blue")
     end
     World.Emit("coin", fx, fy, head.intent == "buy" and 6 or 3)
+    Sfx("coin", 0.75)
     head.book = nil
     State.AddRep(Config.REP_SERVED)
     State.CountServed(true)
@@ -662,6 +671,9 @@ local function UpdateBar(dt)
         return
     end
     local drink = Config.DRINKS[order.drink]
+    if World.brewDrink ~= order.drink and World.brewT == 0 then
+        Sfx("juicer", 0.6)
+    end
     World.brewDrink = order.drink
     World.brewNeed = drink.brew * State.SpeedMult()
     World.brewT = World.brewT + dt
@@ -675,6 +687,7 @@ local function UpdateBar(dt)
         World.brewDrink = nil
         World.dingT = 0
         World.Emit("ding", Map.bar.c + 1.45, Map.bar.r - 0.7, order.drink)
+        Sfx("ding", 0.8)
     end
 end
 
@@ -699,12 +712,12 @@ local function UpdateDelivery()
     end
     local chair = Map.seats[cust.seat].chair
     if Cheb(p.c, p.r, chair[1], chair[2]) <= 1 and Cheb(math.floor(p.x), math.floor(p.y), chair[1], chair[2]) <= 1 then
-        local drink = Config.DRINKS[p.carry]
-        local got = State.Earn(drink.price, "drink")
+        local got = State.Earn(State.DrinkPrice(p.carry), "drink")
         State.data.stats.drinks = State.data.stats.drinks + 1
         World.AddFloat(cust.x, cust.y - 1.2, "+" .. got, "gold")
         World.Emit("deliver", cust.x, cust.y, p.carry)
         World.Emit("coin", cust.x, cust.y - 0.6, 3)
+        Sfx("coin", 0.7)
         cust.drinkServed = true
         cust.timer = RandRange(Config.READ_TIME)
         SetBubble(cust, nil)
@@ -768,6 +781,7 @@ local function CloseStore()
     for i = 1, #Map.shelves do World.reserved[i] = {} end
     World.player.carry, World.player.carryFor = nil, nil
     World.phase = "closed"
+    State.RecordDayRevenue(State.TodayRevenue())
     print(string.format("[World] 第%d天打烊", State.data.day))
     if World.cb.onDayEnd then World.cb.onDayEnd() end
 end

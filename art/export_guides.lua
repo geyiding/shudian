@@ -15,7 +15,11 @@ local vg = H.vg
 local floor = math.floor
 
 local OUT = "build/guides/"
-os.execute("mkdir -p " .. OUT)
+if package.config:sub(1, 1) == "\\" then
+    os.execute('if not exist "build\\guides" mkdir "build\\guides"')
+else
+    os.execute("mkdir -p " .. OUT)
+end
 
 -- ---------------------------------------------------------------- 1 家具（场景里裁出来）
 -- 空书架（不画书脊）、全部座位解锁、果汁机空闲、没有人

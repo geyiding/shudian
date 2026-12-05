@@ -1,5 +1,5 @@
 -- ============================================================================
--- State.lua  可存档的持久数据 + 经济/库存/书架/盲盒/升级操作
+-- State.lua  可存档的持久数据 + 经济/库存/书架/盲盒/升级/图鉴/委托/装修/兑换
 -- 只管数据，不碰 UI 与渲染；任何修改都会让 State.version + 1（UI 用它做脏检查）
 -- ============================================================================
 
@@ -43,19 +43,165 @@ function State.BookInfo(key)
     return title, quality, Config.GENRES[title.genre]
 end
 
+-- ---------------------------------------------------------------- 缓存加成（随 State.version 懒算，零分配）
+local bonusCache = {
+    ver = -1,
+    sell = 0, rent = 0, drink = 0, seat = 0, spawn = 0, patience = 0, order = 0,
+    genreUnlocked = {},
+    genreCounts = {},
+    titleCounts = {},
+    titleTotal = {},
+    collected = 0,
+    totalEntries = #Config.TITLES * #Config.QUALITIES,
+    milestoneDesc = "未达成阶段加成",
+}
+for g = 1, #Config.GENRES do
+    bonusCache.titleTotal[g] = 0
+end
+for _, ti in ipairs(Config.TITLES) do
+    bonusCache.titleTotal[ti.genre] = (bonusCache.titleTotal[ti.genre] or 0) + 1
+end
+
+local seenTitles = {}
+function State.ActiveDecor()
+    local d = State.data
+    local id = d and d.decor and d.decor.active or "classic"
+    return Config.Find(Config.DECOR_THEMES, id) or Config.DECOR_THEMES[1]
+end
+
+function State.Bonuses()
+    local d = State.data
+    if not d then return bonusCache end
+    if bonusCache.ver == State.version then return bonusCache end
+    bonusCache.ver = State.version
+    bonusCache.sell, bonusCache.rent, bonusCache.drink = 0, 0, 0
+    bonusCache.seat, bonusCache.spawn, bonusCache.patience, bonusCache.order = 0, 0, 0, 0
+    for g = 1, #Config.GENRES do
+        bonusCache.genreUnlocked[g] = false
+        bonusCache.genreCounts[g] = 0
+        bonusCache.titleCounts[g] = 0
+    end
+    for i = 1, #Config.TITLES do seenTitles[i] = false end
+
+    local totalCollected = 0
+    for k, v in pairs(d.collection) do
+        if v == true then
+            local t = State.ParseKey(k)
+            local ti = t and Config.TITLES[t]
+            if ti then
+                totalCollected = totalCollected + 1
+                bonusCache.genreCounts[ti.genre] = bonusCache.genreCounts[ti.genre] + 1
+                if not seenTitles[t] then
+                    seenTitles[t] = true
+                    bonusCache.titleCounts[ti.genre] = bonusCache.titleCounts[ti.genre] + 1
+                end
+            end
+        end
+    end
+    bonusCache.collected = totalCollected
+
+    for g, gb in pairs(Config.GENRE_BONUSES) do
+        if bonusCache.titleCounts[g] >= (bonusCache.titleTotal[g] or 4) then
+            bonusCache.genreUnlocked[g] = true
+            bonusCache[gb.id] = (bonusCache[gb.id] or 0) + gb.val
+        end
+    end
+
+    local bestM = nil
+    for _, ms in ipairs(Config.COLLECT_MILESTONES) do
+        if totalCollected >= ms.count then bestM = ms end
+    end
+    if bestM then
+        bonusCache.sell = bonusCache.sell + (bestM.sell or 0)
+        bonusCache.order = bonusCache.order + (bestM.order or 0)
+        bonusCache.milestoneDesc = bestM.desc
+    else
+        bonusCache.milestoneDesc = "收集25种解锁 +5%"
+    end
+
+    local dec = State.ActiveDecor()
+    if dec and dec.buff then
+        for k, val in pairs(dec.buff) do
+            bonusCache[k] = (bonusCache[k] or 0) + val
+        end
+    end
+    return bonusCache
+end
+
 function State.BookPrice(key)
     local title, quality = State.BookInfo(key)
     if not title then return 0 end
-    return math.floor(title.base * quality.mult + 0.5)
+    local sellBonus = State.Bonuses().sell
+    return math.floor(title.base * quality.mult * (1 + sellBonus) + 0.5)
 end
 
 function State.RentFee(key)
-    return math.max(Config.RENT_MIN, math.floor(State.BookPrice(key) * Config.RENT_RATE + 0.5))
+    local title, quality = State.BookInfo(key)
+    if not title then return 0 end
+    local base = math.floor(title.base * quality.mult + 0.5)
+    local rentBonus = State.Bonuses().rent
+    return math.max(Config.RENT_MIN, math.floor(base * Config.RENT_RATE * (1 + rentBonus) + 0.5))
+end
+
+function State.DrinkPrice(drinkId)
+    local dk = Config.DRINKS[drinkId]
+    if not dk then return 0 end
+    return math.floor(dk.price * (1 + State.Bonuses().drink) + 0.5)
+end
+
+function State.SeatFee()
+    return math.floor(Config.SEAT_FEE * (1 + State.Bonuses().seat) + 0.5)
+end
+
+-- ---------------------------------------------------------------- 委托生成（内部辅助）
+local nextOrderSeq = 0
+local function MakeOrderForDay(day, orderBonus)
+    nextOrderSeq = nextOrderSeq + 1
+    local cl = Config.ORDER_CLIENTS[math.random(1, #Config.ORDER_CLIENTS)]
+    local gid = cl.genres[math.random(1, #cl.genres)]
+    local minQ = (day <= 2) and math.random(2, 3) or math.random(3, 4)
+    local specific = math.random() < 0.65
+    local tid = nil
+    local base = 26
+    if specific then
+        local cands = {}
+        for _, ti in ipairs(Config.TITLES) do
+            if ti.genre == gid then cands[#cands + 1] = ti end
+        end
+        local pickTi = cands[math.random(1, #cands)]
+        tid = pickTi.id
+        base = pickTi.base
+    end
+    local qMult = Config.QUALITIES[minQ].mult
+    local reward = math.max(25, math.floor(base * qMult * cl.mult * (1 + (orderBonus or 0)) + 0.5))
+    return {
+        id = day * 100 + (nextOrderSeq % 90) + 1,
+        client = cl.name,
+        titleId = tid,
+        genreId = gid,
+        minQ = minQ,
+        reward = reward,
+        rep = cl.rep,
+        expireDay = day + cl.days,
+    }
+end
+
+local function EnsureOrders(d, orderBonus)
+    d.orders = d.orders or {}
+    for i = #d.orders, 1, -1 do
+        local o = d.orders[i]
+        if not o or not o.expireDay or o.expireDay < d.day then
+            table.remove(d.orders, i)
+        end
+    end
+    while #d.orders < (Config.ORDER_MAX or 3) do
+        d.orders[#d.orders + 1] = MakeOrderForDay(d.day, orderBonus)
+    end
 end
 
 -- ---------------------------------------------------------------- 新档
 local function EmptyToday(rep)
-    return { sell = 0, rent = 0, drink = 0, seat = 0, spent = 0, served = 0, lost = 0, rep = 0, repStart = rep or 0 }
+    return { sell = 0, rent = 0, drink = 0, seat = 0, order = 0, spent = 0, served = 0, lost = 0, rep = 0, repStart = rep or 0 }
 end
 
 function State.NewData()
@@ -73,8 +219,14 @@ function State.NewData()
         upgrades = { shelf = 0, seat = 0, menu = 0, speed = 0, sign = 0, clerk = 0 },
         pity = { box3 = 0 },
         collection = {},
-        stats = { earned = 0, sold = 0, rented = 0, drinks = 0, boxes = 0, served = 0 },
+        stats = { earned = 0, sold = 0, rented = 0, drinks = 0, boxes = 0, served = 0, orders = 0 },
         today = EmptyToday(Config.START_REP),
+        orders = {},
+        decor = { owned = { classic = true }, active = "classic" },
+        readNoticeVer = 0,
+        redeemed = {},
+        dayHistory = {},
+        bestRev = 0,
     }
     for i = 1, SHELF_COUNT do
         d.shelves[i] = { "", "", "", "" }
@@ -91,10 +243,11 @@ function State.NewData()
     end
     d.collection["8:3"] = true
     d.collection["19:2"] = true
+    EnsureOrders(d, 0)
     return d
 end
 
--- 读档：缺字段按新档补齐，坏数据丢弃（防老版本/损坏存档崩溃）
+-- 读档：缺字段按新档补齐，兼容 v1 存档，坏数据丢弃
 function State.Load(tbl)
     local d = State.NewData()
     if type(tbl) ~= "table" then
@@ -105,7 +258,6 @@ function State.Load(tbl)
     local function num(v, def)
         return type(v) == "number" and v or def
     end
-    -- cjson 可能把整数解成浮点：整数字段一律取整，避免界面显示 "31.0"
     local function int(v, def)
         return math.floor(num(v, def))
     end
@@ -162,6 +314,64 @@ function State.Load(tbl)
     if type(tbl.today) == "table" then
         for k, _ in pairs(d.today) do d.today[k] = int(tbl.today[k], d.today[k]) end
     end
+
+    -- v2 新增字段加载（v1 升级时保留已有数据并补全委托/装修/记录）
+    d.orders = {}
+    if type(tbl.orders) == "table" then
+        for _, o in ipairs(tbl.orders) do
+            if type(o) == "table" and type(o.genreId) == "number" and Config.GENRES[o.genreId]
+                and type(o.minQ) == "number" and Config.QUALITIES[o.minQ]
+                and type(o.reward) == "number" and o.reward > 0 then
+                local tid = (type(o.titleId) == "number" and Config.TITLES[o.titleId]) and o.titleId or nil
+                d.orders[#d.orders + 1] = {
+                    id = int(o.id, #d.orders + 1),
+                    client = tostring(o.client or "熟客"),
+                    titleId = tid,
+                    genreId = math.floor(o.genreId),
+                    minQ = math.floor(o.minQ),
+                    reward = math.floor(o.reward),
+                    rep = int(o.rep, 2),
+                    expireDay = int(o.expireDay, d.day + 1),
+                }
+            end
+        end
+    end
+    if #d.orders == 0 and int(tbl.version, 1) < 2 then
+        EnsureOrders(d, 0)
+    end
+
+    d.decor = { owned = { classic = true }, active = "classic" }
+    if type(tbl.decor) == "table" then
+        if type(tbl.decor.owned) == "table" then
+            for k, v in pairs(tbl.decor.owned) do
+                if v == true and Config.Find(Config.DECOR_THEMES, k) then d.decor.owned[k] = true end
+            end
+        end
+        local act = tbl.decor.active
+        if type(act) == "string" and d.decor.owned[act] and Config.Find(Config.DECOR_THEMES, act) then
+            d.decor.active = act
+        end
+    end
+
+    d.readNoticeVer = math.max(0, int(tbl.readNoticeVer, 0))
+    d.redeemed = {}
+    if type(tbl.redeemed) == "table" then
+        for k, v in pairs(tbl.redeemed) do
+            if v == true and type(k) == "string" then d.redeemed[k] = true end
+        end
+    end
+
+    d.bestRev = math.max(0, int(tbl.bestRev, 0))
+    d.dayHistory = {}
+    if type(tbl.dayHistory) == "table" then
+        for _, it in ipairs(tbl.dayHistory) do
+            if type(it) == "table" and type(it.day) == "number" and type(it.rev) == "number" then
+                d.dayHistory[#d.dayHistory + 1] = { day = math.floor(it.day), rev = math.max(0, math.floor(it.rev)) }
+                if #d.dayHistory >= 10 then break end
+            end
+        end
+    end
+
     State.data = d
     Touch()
     return d
@@ -181,6 +391,20 @@ function State.Serialize(extraBooks)
     end
     local rentals = {}
     for i, r in ipairs(d.rentals) do rentals[i] = { k = r.k, d = r.d } end
+    local orders = {}
+    for i, o in ipairs(d.orders or {}) do
+        orders[i] = {
+            id = o.id, client = o.client, titleId = o.titleId, genreId = o.genreId,
+            minQ = o.minQ, reward = o.reward, rep = o.rep, expireDay = o.expireDay,
+        }
+    end
+    local decorOwned = {}
+    for k, v in pairs(d.decor and d.decor.owned or {}) do decorOwned[k] = v end
+    decorOwned.classic = true
+    local redeemed = {}
+    for k, v in pairs(d.redeemed or {}) do redeemed[k] = v end
+    local hist = {}
+    for i, h in ipairs(d.dayHistory or {}) do hist[i] = { day = h.day, rev = h.rev } end
     local up, stats, today, col = {}, {}, {}, {}
     for k, v in pairs(d.upgrades) do up[k] = v end
     for k, v in pairs(d.stats) do stats[k] = v end
@@ -202,6 +426,12 @@ function State.Serialize(extraBooks)
         collection = col,
         stats = stats,
         today = today,
+        orders = orders,
+        decor = { owned = decorOwned, active = d.decor and d.decor.active or "classic" },
+        readNoticeVer = d.readNoticeVer or 0,
+        redeemed = redeemed,
+        dayHistory = hist,
+        bestRev = d.bestRev or 0,
     }
 end
 
@@ -298,6 +528,136 @@ function State.BuyUpgrade(id)
     State.data.upgrades[id] = State.Level(id) + 1
     Touch()
     return true
+end
+
+-- ---------------------------------------------------------------- 装修
+function State.DecorOwned(id)
+    local d = State.data
+    return d and d.decor and d.decor.owned and d.decor.owned[id] == true
+end
+
+function State.BuyOrEquipDecor(id)
+    local theme = Config.Find(Config.DECOR_THEMES, id)
+    if not theme then return false, "无此主题" end
+    local d = State.data
+    if State.DecorOwned(id) then
+        if d.decor.active == id then return true, "已在使用中" end
+        d.decor.active = id
+        Touch()
+        return true, "已换装 " .. theme.name
+    end
+    if not State.Spend(theme.cost) then return false, "金币不足" end
+    d.decor.owned[id] = true
+    d.decor.active = id
+    Touch()
+    return true, "解锁并换装 " .. theme.name
+end
+
+-- ---------------------------------------------------------------- 委托订单
+function State.GenerateOrders()
+    EnsureOrders(State.data, State.Bonuses().order)
+    Touch()
+end
+
+function State.FindOrderMatch(ord)
+    if not ord or not State.data then return nil end
+    local bestKey, bestQ, bestT = nil, 99, 999
+    for k, n in pairs(State.data.inventory) do
+        if n > 0 then
+            local t, q = State.ParseKey(k)
+            local ti = t and Config.TITLES[t]
+            if ti and ti.genre == ord.genreId and (ord.titleId == nil or t == ord.titleId) and q >= ord.minQ then
+                if q < bestQ or (q == bestQ and t < bestT) then
+                    bestKey, bestQ, bestT = k, q, t
+                end
+            end
+        end
+    end
+    return bestKey
+end
+
+function State.HasDeliverableOrder()
+    local d = State.data
+    if not d or not d.orders then return false end
+    for _, ord in ipairs(d.orders) do
+        if State.FindOrderMatch(ord) then return true end
+    end
+    return false
+end
+
+function State.DeliverOrder(idx)
+    local d = State.data
+    local ord = d.orders and d.orders[idx]
+    if not ord then return false, "委托不存在" end
+    local key = State.FindOrderMatch(ord)
+    if not key then return false, "库存没有符合要求的书" end
+    State.InvRemove(key)
+    local got = State.Earn(ord.reward, "order")
+    State.AddRep(ord.rep or 2)
+    d.stats.orders = (d.stats.orders or 0) + 1
+    table.remove(d.orders, idx)
+    Touch()
+    return true, got, ord.rep or 2, key
+end
+
+-- ---------------------------------------------------------------- 公告 / 兑换码 / 营收统计
+function State.HasUnreadNotice()
+    local d = State.data
+    return d ~= nil and (d.readNoticeVer or 0) < (Config.NOTICE_VERSION or 1)
+end
+
+function State.MarkNoticeRead()
+    local d = State.data
+    if not d then return end
+    if (d.readNoticeVer or 0) < (Config.NOTICE_VERSION or 1) then
+        d.readNoticeVer = Config.NOTICE_VERSION
+        Touch()
+    end
+end
+
+function State.RedeemCode(raw)
+    if type(raw) ~= "string" then return false, "请输入兑换码" end
+    local code = raw:upper():gsub("%s+", "")
+    if code == "" then return false, "请输入兑换码" end
+    local rw = Config.REDEEM_CODES[code]
+    if not rw then return false, "兑换码无效" end
+    local d = State.data
+    if d.redeemed[code] then return false, "已兑换过此码" end
+    d.redeemed[code] = true
+    if rw.coins and rw.coins > 0 then State.Earn(rw.coins, nil) end
+    if rw.rep and rw.rep ~= 0 then State.AddRep(rw.rep) end
+    if rw.books then
+        for _, k in ipairs(rw.books) do
+            if State.BookInfo(k) then
+                d.collection[k] = true
+                State.InvAdd(k, 1)
+            end
+        end
+    end
+    Touch()
+    return true, rw.desc or "兑换成功"
+end
+
+function State.TodayRevenue()
+    local t = State.data and State.data.today
+    if not t then return 0 end
+    return (t.sell or 0) + (t.rent or 0) + (t.drink or 0) + (t.seat or 0) + (t.order or 0)
+end
+
+function State.RecordDayRevenue(rev)
+    local d = State.data
+    if not d then return 0 end
+    rev = math.max(0, math.floor(rev + 0.5))
+    d.bestRev = math.max(d.bestRev or 0, rev)
+    d.dayHistory = d.dayHistory or {}
+    if d.dayHistory[1] and d.dayHistory[1].day == d.day then
+        d.dayHistory[1].rev = rev
+    else
+        table.insert(d.dayHistory, 1, { day = d.day, rev = rev })
+        while #d.dayHistory > 10 do table.remove(d.dayHistory) end
+    end
+    Touch()
+    return rev, d.bestRev
 end
 
 -- ---------------------------------------------------------------- 库存
@@ -541,6 +901,7 @@ function State.StartNextDay()
     d.dayTime = 0
     d.today = EmptyToday(d.rep)
     local returned = State.ProcessReturns()
+    State.GenerateOrders()
     Touch()
     return returned
 end

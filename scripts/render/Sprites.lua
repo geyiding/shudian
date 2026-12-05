@@ -7,12 +7,21 @@
 -- ============================================================================
 
 local Pix = require("render/Pix")
+local Art = require("render/Art")
 local Config = require("game/Config")
 local State = require("game/State")
 
 local Sprites = {}
 local C = Pix.C
 local floor, sin = math.floor, math.sin
+
+local BOX_ART = { "box_1", "box_2", "box_3" }
+local COVER_ART = {}
+for i = 1, #Config.TITLES do
+    COVER_ART[i] = string.format("cover_%02d", i)
+end
+Sprites.BOX_ART = BOX_ART
+Sprites.COVER_ART = COVER_ART
 
 -- 绘制上下文（减少参数传递）
 local nv, OX, OY, S = nil, 0, 0, 1
@@ -80,109 +89,200 @@ function Sprites.DrawSprite(nvg, spr, x, y, s, pal, mirror, maxRow, alpha)
     end
 end
 
--- ---------------------------------------------------------------- 人物
--- h 头发  s 皮肤  e 眼睛  c 衣服  a 围裙（顾客=衣服色）  p 裤子  f 鞋
+-- ---------------------------------------------------------------- 人物（16×22 ×2 像素密度）
+-- k 墨棕描边  H 头发高光  h 头发  s 皮肤  e 眼睛
+-- c 衣服  S 衣服暗边  a 围裙  C 围裙口袋/高光  p 裤子  P 裤子暗边  f 鞋
 local CH = {}
 CH.frontA = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hssssh.",
-    ".sesses.",
-    ".ssssss.",
-    "..cccc..",
-    ".caaaac.",
-    "scaaaacs",
-    ".caaaac.",
-    ".pp..pp.",
-    ".ff..ff.",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhsssssshhk..",
+    "..khssessseshk..",
+    "..khssessseshk..",
+    "..kssssssssssk..",
+    "...kssssssssk...",
+    "....kkkkkkkk....",
+    "...kkccCCcckk...",
+    "..kcSccccccSck..",
+    "..ksckaaaakcsk..",
+    ".ksskaaaaaakssk.",
+    ".ksskCaaaaCkssk.",
+    "..kkkaaaaaakkk..",
+    "...kSccccccSk...",
+    "...kkppppppkk...",
+    "...kppk..kppk...",
+    "...kPPk..kPPk...",
+    "..kfffk..kfffk..",
+    "..kkkkk..kkkkk..",
 })
 CH.frontB = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hssssh.",
-    ".sesses.",
-    ".ssssss.",
-    "..cccc..",
-    ".caaaac.",
-    "scaaaacs",
-    ".caaaac.",
-    "..pppp..",
-    "..f..f..",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhsssssshhk..",
+    "..khssessseshk..",
+    "..khssessseshk..",
+    "..kssssssssssk..",
+    "...kssssssssk...",
+    "....kkkkkkkk....",
+    "...kkccCCcckk...",
+    "..kcSccccccSck..",
+    "..ksckaaaakcsk..",
+    ".ksskaaaaaakssk.",
+    ".ksskCaaaaCkssk.",
+    "..kkkaaaaaakkk..",
+    "...kSccccccSk...",
+    "...kkppppppkk...",
+    "....kppppppk....",
+    "....kPPkkPPk....",
+    "...kffk..kffk...",
+    "...kkk....kkk...",
 })
 CH.backA = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hhhhhh.",
-    ".hhhhhh.",
-    "..hhhh..",
-    "..cccc..",
-    ".cccccc.",
-    "sccccccs",
-    ".cccccc.",
-    ".pp..pp.",
-    ".ff..ff.",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "...khhhhhhhhk...",
+    "....kkkkkkkk....",
+    "...kkcccccckk...",
+    "..kcSccccccSck..",
+    "..ksccccccccsk..",
+    ".kssccccccccssk.",
+    ".kssccccccccssk.",
+    "..kkkcccccckkk..",
+    "...kSccccccSk...",
+    "...kkppppppkk...",
+    "...kppk..kppk...",
+    "...kPPk..kPPk...",
+    "..kfffk..kfffk..",
+    "..kkkkk..kkkkk..",
 })
 CH.backB = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hhhhhh.",
-    ".hhhhhh.",
-    "..hhhh..",
-    "..cccc..",
-    ".cccccc.",
-    "sccccccs",
-    ".cccccc.",
-    "..pppp..",
-    "..f..f..",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "..khhhhhhhhhhk..",
+    "...khhhhhhhhk...",
+    "....kkkkkkkk....",
+    "...kkcccccckk...",
+    "..kcSccccccSck..",
+    "..ksccccccccsk..",
+    ".kssccccccccssk.",
+    ".kssccccccccssk.",
+    "..kkkcccccckkk..",
+    "...kSccccccSk...",
+    "...kkppppppkk...",
+    "....kppppppk....",
+    "....kPPkkPPk....",
+    "...kffk..kffk...",
+    "...kkk....kkk...",
 })
 CH.sideA = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hhhsss.",
-    ".hhssse.",
-    "..ssss..",
-    "..cccc..",
-    "..caac..",
-    "..cass..",
-    "..cccc..",
-    "..p..p..",
-    ".ff..ff.",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhsssssk..",
+    "..khhhhssssesk..",
+    "..khhhhssssesk..",
+    "..khhhsssssssk..",
+    "...khhssssssk...",
+    "....kssssssk....",
+    "....kkkkkkkk....",
+    "....kkcccckk....",
+    "...kcSccaacck...",
+    "...kcccaaaack...",
+    "...kcsssaCCck...",
+    "...kccssaaaak...",
+    "....kSccccSk....",
+    "....kkppppkk....",
+    "...kppk..kppk...",
+    "..kPPk....kPPk..",
+    "..kffk....kffk..",
+    ".kfffk....kfffk.",
+    ".kkkk......kkkk.",
 })
 CH.sideB = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hhhsss.",
-    ".hhssse.",
-    "..ssss..",
-    "..cccc..",
-    "..caac..",
-    "..cass..",
-    "..cccc..",
-    "...pp...",
-    "...ff...",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhsssssk..",
+    "..khhhhssssesk..",
+    "..khhhhssssesk..",
+    "..khhhsssssssk..",
+    "...khhssssssk...",
+    "....kssssssk....",
+    "....kkkkkkkk....",
+    "....kkcccckk....",
+    "...kcSccaacck...",
+    "...kcccaaaack...",
+    "...kcsssaCCck...",
+    "...kccssaaaak...",
+    "....kSccccSk....",
+    "....kkppppkk....",
+    ".....kppppk.....",
+    ".....kPPppk.....",
+    ".....kffPPk.....",
+    ".....kffffk.....",
+    "......kkkk......",
 })
 CH.sitSide = Sprites.Compile({
-    "..hhhh..",
-    ".hhhhhh.",
-    ".hhhsss.",
-    ".hhssse.",
-    "..ssss..",
-    "..cccc..",
-    "..caac..",
-    "..cass..",
-    "..cppppp",
-    "......ff",
+    ".....kkkkkk.....",
+    "...kkHHHHhhkk...",
+    "..kHHhhhhhhhhk..",
+    "..khhhhhsssssk..",
+    "..khhhhssssesk..",
+    "..khhhhssssesk..",
+    "..khhhsssssssk..",
+    "...khhssssssk...",
+    "....kssssssk....",
+    "....kkkkkkkk....",
+    "....kkcccckk....",
+    "...kcSccaacck...",
+    "...kcccaaaack...",
+    "...kcsssaCCck...",
+    "...kccssaaaak...",
+    "....kcppppppkk..",
+    "....kcppppppPPk.",
+    ".....kkkkkkkkffk",
+    "............kffk",
+    "............kkkk",
 })
 Sprites.CH = CH
-Sprites.CHAR_W, Sprites.CHAR_H = 8, 11
+Sprites.CHAR_W, Sprites.CHAR_H = 16, 22
 
 -- 统一的眼睛 / 鞋颜色
 local EYE, SHOE = { 40, 30, 30 }, { 60, 44, 40 }
 
+local function MakePal(pal)
+    if not pal._ready then
+        pal.k = pal.k or C.ink
+        pal.e = pal.e or EYE
+        pal.f = pal.f or SHOE
+        pal.H = pal.H or Pix.Mix(pal.h, C.white, 0.35)
+        pal.S = pal.S or Pix.Shade(pal.c, 0.72)
+        pal.C = pal.C or Pix.Mix(pal.a or pal.c, C.white, 0.32)
+        pal.P = pal.P or Pix.Shade(pal.p, 0.72)
+        pal._ready = true
+    end
+    return pal
+end
+Sprites.MakePal = MakePal
+
 -- pal 需含 h s c a p；dir: up/down/left/right；frame 0/1
 function Sprites.Char(nvg, x, y, s, pal, dir, frame, sitting, alpha)
-    pal.e = pal.e or EYE
-    pal.f = pal.f or SHOE
+    MakePal(pal)
     local spr, mirror = nil, false
     if sitting then
         spr, mirror = CH.sitSide, (dir == "left")
@@ -285,6 +385,41 @@ function Sprites.Book(nvg, x, y, s, key, t)
     end
 end
 
+-- ---------------------------------------------------------------- 封面（3:4 贴图 + 品质叠加；缺图回退 Sprites.Book）
+function Sprites.Cover(nvg, key, x, y, w, h, t)
+    local title, quality = State.BookInfo(key)
+    if not title then return end
+    local name = COVER_ART[title.id]
+    if name and Art.Draw(nvg, name, x, y, w, h) then
+        local q = quality.id
+        local k = w / 72
+        if q == 1 then
+            Art.Draw(nvg, name, x + 2 * k, y + 1 * k, w, h, 0.3)
+            Pix.RectF(nvg, x, y, w, h, C.ink, 70)
+            Art.Draw(nvg, "decal_staple", x + 3 * k, y + 18 * k, 6 * k, 12 * k)
+            Art.Draw(nvg, "decal_staple", x + 3 * k, y + 62 * k, 6 * k, 12 * k)
+        elseif q == 2 then
+            Pix.RectF(nvg, x, y, w, h, C.amberDk, 36)
+            Art.Draw(nvg, "decal_coffee", x + 42 * k, y + 60 * k, 24 * k, 24 * k, 0.75)
+            Art.Draw(nvg, "decal_dogear", x + 56 * k, y, 16 * k, 16 * k)
+            Art.Draw(nvg, "decal_tape", x - 4 * k, y + 6 * k, 28 * k, 10 * k)
+        elseif q == 4 or q == 5 then
+            Art.Draw(nvg, "decal_corner", x, y, 14 * k, 14 * k)
+            Art.Draw(nvg, "decal_corner", x + 58 * k, y, 14 * k, 14 * k, 1, true, false)
+            Art.Draw(nvg, "decal_corner", x, y + 82 * k, 14 * k, 14 * k, 1, false, true)
+            Art.Draw(nvg, "decal_corner", x + 58 * k, y + 82 * k, 14 * k, 14 * k, 1, true, true)
+            if q == 5 then
+                Art.Draw(nvg, "decal_seal", x + 48 * k, y + 72 * k, 22 * k, 22 * k)
+            end
+        end
+        return
+    end
+    local s = math.max(1, floor(math.min(w, h) / 16))
+    local bx = x + floor((w - 16 * s) / 2)
+    local by = y + floor((h - 16 * s) / 2)
+    Sprites.Book(nvg, bx, by, s, key, t)
+end
+
 -- ---------------------------------------------------------------- 盲盒（16×16）
 local boxPal = {}
 for i, b in ipairs(Config.BOXES) do
@@ -298,6 +433,34 @@ end
 
 -- lid: 盖子上移的美术像素（开箱时飞起）
 function Sprites.Box(nvg, x, y, s, boxId, t, lid)
+    local artName = BOX_ART[boxId] or BOX_ART[1]
+    local meta = Art.Meta(artName)
+    if meta then
+        local dw, dh = 16 * s, 16 * s
+        local ok
+        if lid and lid > 0 then
+            local lr = meta.lid or 96
+            local bh = meta.h - lr
+            local bodyY = y + lr / meta.h * dh
+            local bodyH = bh / meta.h * dh
+            local lidH = lr / meta.h * dh
+            ok = Art.Sub(nvg, artName, 0, lr, meta.w, bh, x, bodyY, dw, bodyH)
+            if ok then
+                Art.Sub(nvg, artName, 0, 0, meta.w, lr, x, y - lid * s, dw, lidH)
+            end
+        else
+            ok = Art.Draw(nvg, artName, x, y, dw, dh)
+        end
+        if ok then
+            if boxId == 3 and t and floor(t * 4) % 3 == 0 then
+                Begin(nvg, x, y, s)
+                local ly = 2 - (lid or 0)
+                R(14, ly - 1, 1, 1, C.white)
+                R(1, 9, 1, 1, C.white)
+            end
+            return
+        end
+    end
     local p = boxPal[boxId] or boxPal[1]
     Begin(nvg, x, y, s)
     R(1, 14, 14, 2, C.ink, 70)
@@ -329,41 +492,64 @@ function Sprites.Box(nvg, x, y, s, boxId, t, lid)
     end
 end
 
--- ---------------------------------------------------------------- 果汁 / 水果
--- 6×8 玻璃杯 + 吸管；fill 0~1
+-- ---------------------------------------------------------------- 果汁 / 水果（×2 像素密度）
+-- 12×16 玻璃杯 + 弯吸管 + 冰块 + 高光；fill 0~1
 function Sprites.Cup(nvg, x, y, s, juice, fill)
     Begin(nvg, x, y, s)
-    R(4, 0, 1, 3, C.red)
-    R(3, 0, 1, 1, C.red)
-    R(0, 2, 6, 6, C.ink)
-    R(1, 2, 4, 5, C.glass)
-    local h = floor(5 * math.max(0, math.min(1, fill or 1)) + 0.5)
-    if h > 0 then R(1, 7 - h, 4, h, juice) end
-    R(1, 3, 1, 2, C.white, 170)
+    -- 吸管（弯向左上）
+    R(8, 0, 2, 5, C.red)
+    R(6, 0, 2, 2, C.red)
+    R(7, 1, 1, 1, C.white, 140)
+    -- 杯壁与底（1px 深棕描边）
+    R(1, 4, 10, 12, C.ink)
+    R(0, 4, 12, 2, C.ink)
+    R(2, 5, 8, 9, C.glass)
+    R(1, 5, 10, 1, C.white, 170)
+    local h = floor(9 * math.max(0, math.min(1, fill or 1)) + 0.5)
+    if h > 0 then
+        R(2, 14 - h, 8, h, juice)
+        R(2, 14 - h, 8, 1, C.white, 110)
+        if h >= 4 then
+            R(3, 15 - h, 2, 2, C.white, 140)
+            R(6, 16 - h, 2, 2, C.white, 120)
+        end
+    end
+    -- 玻璃反光条
+    R(3, 6, 1, 6, C.white, 170)
+    R(3, 13, 6, 1, C.ink, 50)
 end
 
--- 4×4 水果；drink = Config.DRINKS 项
+-- 8×8 水果；drink = Config.DRINKS 项
 function Sprites.Fruit(nvg, x, y, s, drink)
     Begin(nvg, x, y, s)
     local f, hi = drink.fruit, drink.fruitHi
     if drink.id == 3 then
-        -- 西瓜块：绿皮红瓤黑籽
-        R(0, 3, 4, 1, f)
-        R(0, 1, 4, 2, hi)
-        R(1, 0, 2, 1, hi)
-        R(1, 2, 1, 1, C.ink)
+        -- 西瓜瓣：深绿皮 + 浅绿纹 + 红瓤 + 黑籽
+        R(0, 5, 8, 2, C.ink)
+        R(1, 6, 6, 1, C.greenDk)
+        R(1, 5, 6, 1, f)
+        R(1, 2, 6, 3, hi)
+        R(2, 1, 4, 1, hi)
+        R(2, 3, 1, 1, C.ink)
+        R(5, 3, 1, 1, C.ink)
+        R(4, 4, 1, 1, C.ink)
     elseif drink.id == 4 then
-        -- 葡萄串
-        R(0, 0, 2, 2, f)
-        R(2, 0, 2, 2, f)
-        R(1, 2, 2, 2, f)
-        R(0, 0, 1, 1, hi)
-        R(2, 0, 1, 1, hi)
-    else
-        R(1, 0, 2, 4, f)
-        R(0, 1, 4, 2, f)
+        -- 葡萄串：果蒂 + 晶莹果粒 + 高光
+        R(3, 0, 2, 1, C.green)
+        R(1, 1, 3, 3, f)
+        R(4, 1, 3, 3, f)
+        R(2, 3, 4, 3, f)
+        R(3, 5, 2, 3, f)
         R(1, 1, 1, 1, hi)
-        if drink.id == 2 then R(2, 0, 1, 1, C.green) end
+        R(4, 1, 1, 1, hi)
+        R(2, 4, 1, 1, hi)
+    else
+        -- 柠檬 / 橙子：1px 深描边 + 饱满果身 + 高光 + 小叶
+        R(2, 1, 4, 6, C.ink)
+        R(1, 2, 6, 4, C.ink)
+        R(2, 2, 4, 4, f)
+        R(2, 2, 2, 2, hi)
+        R(4, 0, 2, 2, C.green)
     end
 end
 
@@ -470,7 +656,7 @@ ICON.chair = function()
 end
 
 ICON.cup = function()
-    Sprites.Cup(nv, OX + 2 * S, OY + 2 * S, S, Config.DRINKS[2].color, 0.8)
+    Sprites.Cup(nv, OX + 2 * S, OY + 1 * S, S * 0.65, Config.DRINKS[2].color, 0.8)
 end
 
 ICON.bolt = function()
@@ -496,7 +682,7 @@ ICON.sign = function()
 end
 
 ICON.clerk = function()
-    Sprites.Char(nv, OX + 2 * S, OY, S, Sprites.PAL_CLERK, "down", 0, false)
+    Sprites.Char(nv, OX + 2 * S, OY, S * 0.5, Sprites.PAL_CLERK, "down", 0, false)
 end
 
 ICON.lock = function()
@@ -540,16 +726,48 @@ ICON.star = function()
     R(5, 5, 2, 2, C.goldHi)
 end
 
-Sprites.PAL_PLAYER = { h = { 58, 40, 32 }, s = { 252, 214, 176 }, c = { 246, 242, 230 }, a = { 70, 150, 96 }, p = { 64, 70, 104 } }
-Sprites.PAL_CLERK = { h = { 150, 92, 46 }, s = { 236, 190, 150 }, c = { 246, 242, 230 }, a = { 92, 140, 220 }, p = { 70, 60, 50 } }
+ICON.book_open = function()
+    R(0, 3, 12, 8, C.ink)
+    R(1, 3, 5, 7, C.cream)
+    R(6, 3, 5, 7, C.white)
+    R(5, 2, 2, 9, C.wood1)
+    R(1, 9, 10, 1, C.blue)
+end
+
+ICON.search = function()
+    R(1, 0, 6, 1, C.ink)
+    R(0, 1, 1, 6, C.ink)
+    R(7, 1, 1, 6, C.ink)
+    R(1, 7, 6, 1, C.ink)
+    R(1, 1, 6, 6, C.glass)
+    R(2, 2, 2, 1, C.white)
+    R(7, 7, 2, 2, C.wood2)
+    R(9, 9, 3, 3, C.wood1)
+end
+
+ICON.anger = function()
+    R(1, 1, 4, 2, C.red)
+    R(3, 3, 2, 2, C.red)
+    R(7, 1, 4, 2, C.red)
+    R(7, 3, 2, 2, C.red)
+    R(1, 9, 4, 2, C.red)
+    R(3, 7, 2, 2, C.red)
+    R(7, 9, 4, 2, C.red)
+    R(7, 7, 2, 2, C.red)
+end
+
+Sprites.PAL_PLAYER = MakePal({ h = { 58, 40, 32 }, s = { 252, 214, 176 }, c = { 246, 242, 230 }, a = { 70, 150, 96 }, p = { 64, 70, 104 } })
+Sprites.PAL_CLERK = MakePal({ h = { 150, 92, 46 }, s = { 236, 190, 150 }, c = { 246, 242, 230 }, a = { 92, 140, 220 }, p = { 70, 60, 50 } })
 
 function Sprites.Icon(nvg, name, x, y, s)
+    s = s or 1
+    if Art.Icon(nvg, name, x, y, 12 * s) then return end
     local fn = ICON[name]
     if not fn then
         if Pix.strict then error("未知图标: " .. tostring(name)) end
         return
     end
-    Begin(nvg, x, y, s or 1)
+    Begin(nvg, x, y, s)
     fn()
 end
 Sprites.ICONS = ICON
