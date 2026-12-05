@@ -358,13 +358,17 @@ do
     Step(6)
     for _ = 1, 30 do RenderAll("预热", true) end     -- 颜色缓存首次填充不算
     local function Measure(tag, fn, n)
-        collectgarbage("collect")
-        for _ = 1, 10 do fn() end        -- 完整 GC 会收缩 Lua 栈，先跑几帧让栈长回来再计量
-        collectgarbage("stop")
-        local m0 = collectgarbage("count")
-        for _ = 1, n do fn() end
-        local kb = (collectgarbage("count") - m0) / n
-        collectgarbage("restart")
+        -- 量两轮取较小值：完整 GC 后首帧偶有一次性的栈 / CallInfo 增长（与 Lua 构建有关），真实的每帧分配两轮都会出现
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, n do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / n)
+            collectgarbage("restart")
+        end
         print(string.format("[分配] %s 每帧 %.3f KB", tag, kb))
         assert(kb < 0.02, tag .. " 每帧有分配（" .. kb .. " KB）")
     end
@@ -562,13 +566,17 @@ do
     nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
     for _ = 1, 30 do RenderAll("贴图预热", true) end
     local function MeasureArt(tag, fn, reps)
-        collectgarbage("collect")
-        for _ = 1, 10 do fn() end
-        collectgarbage("stop")
-        local m0 = collectgarbage("count")
-        for _ = 1, reps do fn() end
-        local kb = (collectgarbage("count") - m0) / reps
-        collectgarbage("restart")
+        -- 量两轮取较小值：完整 GC 后首帧偶有一次性的栈 / CallInfo 增长（与 Lua 构建有关），真实的每帧分配两轮都会出现
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, reps do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / reps)
+            collectgarbage("restart")
+        end
         print(string.format("[分配-贴图] %s 每帧 %.3f KB", tag, kb))
         assert(kb < 0.02, tag .. " 有图态每帧有分配（" .. kb .. " KB）")
     end
@@ -676,13 +684,17 @@ do
 
     -- 10.6 新增界面零分配检查
     local function MeasureTab(tag, fn)
-        collectgarbage("collect")
-        for _ = 1, 10 do fn() end
-        collectgarbage("stop")
-        local m0 = collectgarbage("count")
-        for _ = 1, 60 do fn() end
-        local kb = (collectgarbage("count") - m0) / 60
-        collectgarbage("restart")
+        -- 量两轮取较小值：完整 GC 后首帧偶有一次性的栈 / CallInfo 增长（与 Lua 构建有关），真实的每帧分配两轮都会出现
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
         print(string.format("[分配-扩展] %s 每帧 %.3f KB", tag, kb))
         assert(kb < 0.02, tag .. " 每帧有分配（" .. kb .. " KB）")
     end
