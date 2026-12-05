@@ -47,6 +47,23 @@ ANCHOR = {
         "(#1E1412), warm key light from the top-left with a gentle amber rim light, muted vintage palette with one "
         "accent color, subtle paper grain, refined but not photorealistic, warm healing mood",
     ),
+    "uiart": (
+        "精致的休闲手游 UI 素材（非像素画），正视图正对镜头，圆润厚实的造型，柔和渐变 + 顶部内高光 + 底部加深的厚度感，"
+        "干净的深棕色描边（#3A2418，粗细均匀），材质：暖胡桃木、奶油色纸、拉丝黄铜、琥珀金、酒红丝绒；明亮、温暖、治愈的书店主题；"
+        "高清矢量感带一点手绘质感；中间区域纯平无花纹（游戏用九宫格拉伸），边角装饰只放在四角和四边",
+        "polished casual mobile game UI asset (not pixel art), front orthographic view facing the camera, chunky rounded "
+        "shapes, soft gradients with a top inner highlight and a darker thick bottom edge, clean dark brown outline "
+        "(#3A2418) of even weight, materials: warm walnut wood, cream paper, brushed brass, amber gold, burgundy velvet; "
+        "bright, warm and cozy bookstore theme; crisp vector-like look with a light hand-painted touch; flat plain center "
+        "with no pattern (9-slice stretched in game), ornaments only on the corners and edges",
+    ),
+    "iconart": (
+        "精致的休闲手游图标（非像素画），正视图，圆润饱满的造型，柔和渐变 + 左上高光，干净的深棕色描边（#3A2418），"
+        "色彩明亮饱和但温暖，剪影清晰，缩到 24 像素仍能一眼认出；暖色书店主题",
+        "polished casual mobile game icon (not pixel art), front view, chunky rounded shapes, soft gradients with a "
+        "top-left highlight, clean dark brown outline (#3A2418), bright saturated but warm colors, clear silhouette that "
+        "still reads at 24 pixels, warm bookstore theme",
+    ),
 }
 
 NEG = {
@@ -54,6 +71,10 @@ NEG = {
              "jpeg artifacts, text, letters, numbers, watermark, logo, signature, grid lines, dividing lines, borders, "
              "frames around cells, drop shadow, cast shadow, cropped, touching the edges, overlapping objects, "
              "extra objects, people",
+    "uiart": "pixel art, pixelated, blocky, jagged edges, photorealistic, 3D render, CGI, harsh contrast, neon colors, "
+             "text, letters, numbers, watermark, logo, signature, grid lines, dividing lines, frames around cells, "
+             "drop shadow, cast shadow, outer glow, cropped, touching the edges, overlapping objects, busy pattern in the "
+             "center",
     "art": "photorealistic, 3D render, CGI, harsh contrast, neon colors, text, letters, numbers, watermark, logo, "
            "signature, grid lines, dividing lines, borders, frames around cells, drop shadow, cast shadow, cropped, "
            "touching the edges, overlapping objects, deformed, extra limbs, bad hands",
@@ -92,6 +113,21 @@ EXTRA = {
           "each cell is one flat front-facing portrait book cover (3:4), full-bleed illustration with no white margin "
           "inside the cover, no spine, no 3D book mockup; the four covers are the same genre with a consistent style "
           "and accent color"),
+    "S3": ("所有家具与现有店内家具同一个视角、同一个光照；展柜和书桌上不要放书（书由游戏画），玻璃平涂",
+           "same view angle and lighting as the existing shop furniture; keep the display cabinet and the table empty "
+           "(books are drawn by the game), flat glass"),
+    "U4": ("每个框的花纹只放在四角和四边，中间大面积纯平（游戏用九宫格拉伸）；同一套描边粗细、同一套木色和金色",
+           "ornaments only on the corners and edges of each frame, large flat center (9-slice stretched in game); all "
+           "pieces share the same outline weight, wood color and gold color"),
+    "U5": ("四个长按钮造型完全相同、只换颜色；按钮正面平整、不写字", "the four long buttons have identical shape and only "
+           "differ in color; flat button faces with no text"),
+    "I5": ("九个图标同一套描边粗细、同一个高光方向、同样的饱满程度", "all nine icons share the same outline weight, highlight "
+           "direction and level of chunkiness"),
+    "I6": ("九个图标同一套描边粗细、同一个高光方向、同样的饱满程度", "all nine icons share the same outline weight, highlight "
+           "direction and level of chunkiness"),
+    "K2": ("这些是拼在书封上的材质件，正面平视；第 3 行第 3 格留空（纯白）",
+           "these are material pieces composited onto a book cover, flat front view; leave row 3 column 3 empty (pure "
+           "white)"),
 }
 GENRE_ACCENT = {"C1": ("小说", "#D65246 砖红", "brick red #D65246"), "C2": ("漫画", "#F69C34 橘橙", "tangerine #F69C34"),
                 "C3": ("科普", "#52B060 叶绿", "leaf green #52B060"), "C4": ("历史", "#96623E 赭石", "ochre #96623E"),
@@ -177,7 +213,7 @@ def sheet_block(sh):
     L.append("```\n")
     L.append("**负向 Negative**\n")
     L.append("```text")
-    L.append(NEG["art" if cls == "art" else "pixel"])
+    L.append(NEG["uiart"] if cls in ("uiart", "iconart") else NEG["art" if cls == "art" else "pixel"])
     L.append("```\n")
     L.append("| 格位 | 内容 | 切图输出 | 最终尺寸（贴图像素） |")
     L.append("|---|---|---|---|")
@@ -346,6 +382,8 @@ def main():
                      art_cn=ANCHOR["art"][0], art_en=ANCHOR["art"][1])]
     S = {s["name"]: s for s in A["singles"]}
     sheets = {sh["id"]: sh for sh in A["sheets"]}
+    L.append("> **v2 新增素材**（瓦片地板、扩建家具、精致非像素 UI、书本材质）见《[出图提示词 v2](出图提示词_v2.md)》。"
+             "K 卡框在 v2 起废弃。\n")
     L.append("## 2. 场景像素（画风 A）\n")
     L.append("场景贴图的像素密度是现在的 2 倍（1 贴图像素 = 0.5 格内世界像素），切图工具会自动缩到准确尺寸并贴色板，"
              "出图时只管画得干净。\n")
@@ -377,6 +415,8 @@ def main():
     L.append(f"| BG | 店内背景 | 单图 | 2:3 | `{A['srcDir']}{S['scene_bg']['src']}` |")
     L.append(f"| BR | 店外砖墙 | 单图 | 1:1 | `{A['srcDir']}{S['scene_brick']['src']}` |")
     for sh in A["sheets"]:
+        if sh.get("phase") == "v2":
+            continue
         n = sum(1 for c in sh["cells"] if not c.get("empty"))
         cols, rows = sh["grid"]
         L.append(f"| {sh['id']} | {sh['title']}（{n} 件） | {rows} 行×{cols} 列 | {sh['ratio']} | `{A['srcDir']}{sh['src']}` |")
@@ -388,5 +428,80 @@ def main():
     print("written", os.path.relpath(OUT, ROOT))
 
 
+
+OUT_V2 = os.path.join(ROOT, "docs", "出图提示词_v2.md")
+HEAD_V2 = """# 拾页书店 · 出图提示词 v2（改版新增）
+
+> 本文由 `python3 art/gen_prompts.py` 根据 `art/assets.json` 中 `"phase": "v2"` 的条目生成，**请改 assets.json 再重新生成，不要手改**。
+> 改版设计见《[改版方案 v2](改版方案v2.md)》；v1 素材（像素家具、像素图标、书封立绘等）见《[出图提示词](出图提示词.md)》。
+
+## 0. v2 美术双轨规则（先读）
+
+| 轨道 | 用在哪里 | 画风 | 素材类 |
+|---|---|---|---|
+| **像素世界** | 店内地图、家具、人物、场景里的气泡和小图标（会动、跟着镜头走的东西） | 高精度像素画（沿用 v1 Style Bible A/C） | `scene` / `icon` |
+| **精致界面** | 顶栏、底部导航、所有弹窗、按钮、开盒演出、书本展示（贴在屏幕上不动的东西） | 非像素的精致休闲手游风：圆润、柔和渐变、内高光、干净描边 | `uiart` / `iconart` / `art` |
+
+- 精致界面一律按 **2 倍密度** 出图：切图后的贴图是显示尺寸的 2 倍（`meta.density = 2`），高分屏不糊。
+- 精致界面的文字改用平滑字体（见改版方案 §5.4），贴图里**依然不能有任何文字**。
+- 宫格规则、防粘连硬条款、出图后自检与 v1 相同（见 v1 文档第 0 节）。v2 全部是纯文字生成，没有参考底图。
+- 瓦片（`tile_*`）是**单图**、必须**四方连续无缝**；出完把图横竖各拼 2 张看接缝，接缝明显就重出。
+
+### 风格锚句
+
+**精致 UI（uiart）**
+
+```text
+{uiart_cn}
+```
+
+```text
+{uiart_en}
+```
+
+**精致图标（iconart）**
+
+```text
+{iconart_cn}
+```
+
+```text
+{iconart_en}
+```
+"""
+
+
+def main_v2():
+    L = [HEAD_V2.format(uiart_cn=ANCHOR["uiart"][0], uiart_en=ANCHOR["uiart"][1], iconart_cn=ANCHOR["iconart"][0],
+                        iconart_en=ANCHOR["iconart"][1])]
+    L.append("## 1. 像素世界：地板 / 墙面瓦片（单图 × 5）\n")
+    L.append("大地图改成瓦片拼接（v1 的整张 `scene_bg` 只在旧布局回退时用）。每张都是 1:1 单图，切成 32×32 贴图像素（= 2×2 格）。\n")
+    for i, s_ in enumerate([x for x in A["singles"] if x.get("phase") == "v2"], 1):
+        L.append(single_block(s_, f"T{i}", s_["prompt_cn"].split("：")[0].split("，")[0], "—",
+                              "四方连续无缝平铺，明亮温暖，低对比，无文字", "seamless tileable, bright and warm, low contrast, no text"))
+    v2 = [sh for sh in A["sheets"] if sh.get("phase") == "v2"]
+    sec = {"S3": "## 2. 像素世界：扩建家具与街景\n", "U4": "## 3. 精致界面：框体与按钮（uiart，2 倍密度）\n",
+           "I5": "## 4. 精致界面：图标（iconart）\n", "K2": "## 5. 书本材质（art，平滑）\n"}
+    for sh in v2:
+        if sh["id"] in sec:
+            L.append(sec[sh["id"]])
+        L.append(sheet_block(sh))
+    L.append("## 6. v2 出图总表\n")
+    L.append("| 编号 | 内容 | 宫格 | 画布 | 原图文件 |")
+    L.append("|---|---|---|---|---|")
+    for i, s_ in enumerate([x for x in A["singles"] if x.get("phase") == "v2"], 1):
+        L.append(f"| T{i} | {s_['name']} 瓦片 | 单图 | 1:1 | `{A['srcDir']}{s_['src']}` |")
+    for sh in v2:
+        n = sum(1 for c in sh["cells"] if not c.get("empty"))
+        cols, rows = sh["grid"]
+        L.append(f"| {sh['id']} | {sh['title']}（{n} 件） | {rows} 行×{cols} 列 | {sh['ratio']} | `{A['srcDir']}{sh['src']}` |")
+    L.append("")
+    L.append("出完放进 `art/src/` 后运行 `python3 art/slice_sheet.py T1 S3 U4 ...`（或不带参数全切），看 `build/slice_report.png`。")
+    L.append("")
+    open(OUT_V2, "w", encoding="utf-8").write("\n".join(L))
+    print("written", os.path.relpath(OUT_V2, ROOT))
+
+
 if __name__ == "__main__":
     main()
+    main_v2()
