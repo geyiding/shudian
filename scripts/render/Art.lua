@@ -166,12 +166,20 @@ function Art.DrawScaled(nvg, name, x, y, scale, alpha, flipX)
     return true
 end
 
-function Art.Sub(nvg, name, sx, sy, sw, sh, dx, dy, dw, dh, alpha)
+function Art.Sub(nvg, name, sx, sy, sw, sh, dx, dy, dw, dh, alpha, flipX)
     local e = Get(nvg, name)
     if not e then return false end
     dx = AlignCoord(e, dx)
     dy = AlignCoord(e, dy)
-    Blit(nvg, e, sx, sy, sw, sh, dx, dy, dw, dh, alpha)
+    if flipX then
+        nvgSave(nvg)
+        nvgTranslate(nvg, dx + dw, dy)
+        nvgScale(nvg, -1, 1)
+        Blit(nvg, e, sx, sy, sw, sh, 0, 0, dw, dh, alpha)
+        nvgRestore(nvg)
+    else
+        Blit(nvg, e, sx, sy, sw, sh, dx, dy, dw, dh, alpha)
+    end
     return true
 end
 

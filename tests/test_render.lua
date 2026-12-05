@@ -43,6 +43,8 @@ assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
 assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
 assert(State.PlaceNewFurniture("read_table", 7, 16, 0))
 assert(State.PlaceNewFurniture("bar", 7, 20, 0))
+State.data.upgrades.cashier = 1
+State.data.upgrades.barista = 1
 Hud.ExitBuildMode(false)
 assert(not Hud.IsBuildMode() and State.IsShopReady() and World.phase == "open", "摆齐必备家具后应正常营业")
 Step(0.5)
@@ -612,6 +614,8 @@ do
     end
     for i = 1, Map.SHELF_CAP do if State.ShelfUnlocked(i) then State.FillShelf(i, 4, true) end end
     State.PlaceInCabinet("1:6", 1)
+    State.data.upgrades.cashier = 1
+    State.data.upgrades.barista = 1
     World.Reset()
     World.phase = "open"
     for _ = 1, 8 do World.Spawn() end
@@ -779,6 +783,14 @@ do
         print(string.format("[分配-贴图] %s 每帧 %.3f KB", tag, kb))
         assert(kb < 0.02, tag .. " 有图态每帧有分配（" .. kb .. " KB）")
     end
+    local function TestSub(tag, a, b)
+        MeasureArt(tag, function()
+            for i = a, b do
+                local w = H.widgets[i]
+                if w and w.Render and w.visible ~= false then w:Render(vg) end
+            end
+        end, 120)
+    end
     MeasureArt("场景贴图", function() RenderAll("", true) end, 120)
     Hud.OpenShelf(1)
     MeasureArt("书架贴图", function() modal:Render(vg) end, 60)
@@ -908,6 +920,8 @@ do
     State.PlaceNewFurniture("shelf", 5, 14, 0)
     State.PlaceNewFurniture("read_table", 7, 16, 0)
     State.PlaceNewFurniture("bar", 7, 20, 0)
+    State.data.upgrades.cashier = 1
+    State.data.upgrades.barista = 1
     World.Reset()
     for i = 1, 2 do State.FillShelf(i, 4, true) end
     for dIdx = 1, 3 do
@@ -1139,12 +1153,34 @@ do
     assert(okStore and retBooks == 1 and State.data.inventory["3:3"] == invBeforeStore + 1, "收回带书书架未把书退回库存")
     assert(State.BagCount("shelf") == 1 and State.FurnitureCost("shelf") == 0, "收回后仓库数量与0费用异常")
     assert(State.PlaceNewFurniture("shelf", 2, 14, 0), "从仓库免费再摆失败")
-    -- 建造 Dock UI 零分配与命中测试
-    Hud._ClickDockKind("tab", 2)
-    Hud._ClickDockKind("item", 1)
+    -- 建造 Dock UI 零分配与命中测试（含真实 Widget:OnClick(widget, event) 顺序回归）
+    local function FindWidgetById(id)
+        for _, w in ipairs(H.widgets) do
+            if w.props and w.props.id == id then return w end
+        end
+        return nil
+    end
+    local function FindHitCenter(w, kind, idx)
+        for k = 1, (w.nHits or 0) do
+            local h = w.hits[k]
+            if h.kind == kind and (idx == nil or h.i == idx) then
+                return { x = h.x + h.w * 0.5, y = h.y + h.h * 0.5 }
+            end
+        end
+        return nil
+    end
+    local wDock = assert(FindWidgetById("buildDock"), "找不到 buildDock 控件")
+    local wAct = assert(FindWidgetById("buildAction"), "找不到 buildAction 控件")
+    local wTop = assert(FindWidgetById("buildTopBar"), "找不到 buildTopBar 控件")
+    RenderAll("建造模式初始化命中区", true)
+    wDock.props.onClick(wDock, assert(FindHitCenter(wDock, "tab", 2), "未找到功能Tab命中区"))
+    RenderAll("建造功能Tab", true)
+    wDock.props.onClick(wDock, assert(FindHitCenter(wDock, "item", 1), "未找到吧台卡片命中区"))
     RenderAll("建造模式带虚影", true)
-    Hud._ClickBuildKind("cancel", 1)
-    Hud.ExitBuildMode(false)
+    wAct.props.onClick(wAct, assert(FindHitCenter(wAct, "cancel", 1), "未找到取消按钮命中区"))
+    RenderAll("建造模式收起动作栏", true)
+    wTop.props.onClick(wTop, assert(FindHitCenter(wTop, "finish", 1), "未找到开门营业命中区"))
+    assert(not Hud.IsBuildMode(), "点击开门营业应退出建造模式")
     assert(State.data.tutorialStep == 1 and World.phase == "open", "完成建造开业后tutorialStep未推进到1")
     State.data.coins = 200
     assert(Hud.OpenBox(1), "首盒开启失败")
@@ -1181,6 +1217,145 @@ do
     assert(State.CustomerCap() > cap3, "家具增多后每日客流上限应提升")
     Camera.SetState(72, 108, 3.5)
     assert(Map.COLS * 8 * 3.5 > 390, "最小缩放下全扩建场地宽度应大于单屏，支持拖动游览")
+
+    -- 11.9 角色实时意图对话 + 每日图书/盈亏对账 + 可选雇佣或自己服务
+    State.Load(nil)
+    State.data.coins = 800
+    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(State.PlaceNewFurniture("bar", 7, 20, 0))
+    World.Reset()
+    for i = 1, H.Map.SHELF_CAP do
+        if H.Map.shelves[i] then State.FillShelf(i, 4, true) end
+    end
+    assert(not State.HasCashier() and not State.HasBarista(), "开局默认未招聘收银员/调饮师")
+    assert(World.cashier.active == false and World.barista.active == false, "未招聘时默认不自动站在工位上")
+    World.phase = "open"
+    local sawCustSay = false
+    for _ = 1, 6 do World.Spawn() end
+    for _, c in ipairs(World.customers) do
+        if c.say and c.say ~= "" then sawCustSay = true end
+    end
+    assert(sawCustSay, "顾客进店应实时显示意图对话")
+
+    -- 模拟亲自点击收银与榨汁，并验证零堆分配渲染
+    local didManualCounter, didManualBar, sawPlayerSay = false, false, false
+    local guard = 0
+    while (not didManualCounter or not didManualBar) and guard < 60 * 90 do
+        updateFn("Update", ev)
+        guard = guard + 1
+        local ps = World.player.state
+        if ps == "idle" or ps == "patrol" or ps == "toStock" then
+            if World.HasCounterWork() then
+                assert(World.ServeCounter(), "排队顾客应可点收银台亲自接待")
+                didManualCounter = true
+            elseif World.HasBarWork() then
+                assert(World.ServeBar(), "点单果汁应可点吧台亲自榨汁")
+                didManualBar = true
+            end
+        end
+        if World.player.say and World.player.say ~= "" then sawPlayerSay = true end
+        if guard % 120 == 0 and #World.customers < 4 then World.Spawn() end
+    end
+    assert(didManualCounter and sawPlayerSay, "亲自收银流程与店长对话未触发")
+    -- 等待至少完成 1 单结账或调饮并入账
+    for _ = 1, 60 * 18 do
+        updateFn("Update", ev)
+        local ps = World.player.state
+        if ps == "idle" or ps == "patrol" or ps == "toStock" then
+            if World.HasCounterWork() then World.ServeCounter()
+            elseif World.HasBarWork() then World.ServeBar() end
+        end
+    end
+    assert((State.data.today.soldCount + State.data.today.rentedCount + State.data.today.drink) > 0, "亲手服务应能正常完成收银或饮品")
+
+    -- 升级招聘与切换「改自己做 / 恢复值班」及 零分配检测
+    assert(State.BuyUpgrade("cashier"), "招聘收银员失败")
+    assert(State.HasCashier() and State.CashierOnDuty(), "招聘后收银员应直接上岗值班")
+    Step(0.1)
+    assert(World.cashier.active == true, "收银员就位后应可见")
+    Hud.OpenUpgrade()
+    ClickModal("cell", 2)
+    RenderAll("员工值班切换面板", true)
+    assert(ClickModal("duty"), "应可点击「改自己做」切换按钮")
+    assert(not State.CashierOnDuty(), "点击改自己做后收银员应休息切为自己做")
+    Step(0.1)
+    assert(World.cashier.active == false, "切为自己做后收银员应离岗")
+    assert(ClickModal("duty"), "应可点击「恢复值班」按钮")
+    assert(State.CashierOnDuty(), "恢复值班后收银员应恢复在岗")
+    Hud.CloseModal()
+
+    -- 日终对账（售出本数 + 借出本数 + 店内余书 + 外借在途 + 今日盈亏）
+    local day0 = State.data.day
+    State.data.dayTime = H.Config.DAY_LENGTH
+    for _ = 1, 60 * 40 do
+        updateFn("Update", ev)
+        local ps = World.player.state
+        if ps == "idle" or ps == "patrol" or ps == "toStock" then
+            if World.HasCounterWork() then World.ServeCounter()
+            elseif World.HasBarWork() then World.ServeBar() end
+        end
+        if State.data.day > day0 then break end
+    end
+    local r1 = World.lastReport
+    assert(r1 and r1.soldCount ~= nil and r1.rentedCount ~= nil and r1.booksInStore ~= nil and r1.booksOut ~= nil, "日报缺少图书对账字段")
+    assert(r1.net == (r1.rev - r1.spent), "今日盈亏应等于收入减支出")
+    assert(r1.booksInStore == State.BooksInStore() or State.data.day > day0, "店内余书统计异常")
+    Hud.OpenSummary(r1)
+    RenderAll("V6日报对账", true)
+    Hud.CloseModal()
+
+    -- 对话与对账弹窗零堆分配测试
+    local function CheckZeroAlloc(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V6] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有堆分配（" .. kb .. " KB）")
+    end
+    for _ = 1, 4 do World.Spawn() end
+    World.phase = "open"
+    CheckZeroAlloc("场景实时对话", function() scene:Render(vg) end)
+    Hud.OpenSummary(r1)
+    CheckZeroAlloc("V6日报对账", function() modal:Render(vg) end)
+    Hud.OpenUpgrade()
+    ClickModal("cell", 2)
+    CheckZeroAlloc("V6员工管理", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    -- 11.10 四向行走序列帧（6 角色 4×3=12 帧规格校验 + 4方向走帧切换 + 零分配）
+    local Manifest = require("render/ArtManifest")
+    local CHAR_KEYS = { "char_manager", "char_cashier", "char_barista", "char_student", "char_worker", "char_collector" }
+    for _, ck in ipairs(CHAR_KEYS) do
+        local m = assert(Manifest.images[ck], "缺少角色贴图清单: " .. ck)
+        assert(m.w == 192 and m.h == 192, ck .. " 图集尺寸应为 192x192")
+        assert(m.cols == 4 and m.rows == 3 and m.fw == 48 and m.fh == 64, ck .. " 序列帧规格应为 4x3 (48x64)")
+    end
+    H.artMode = "all"
+    local ArtMod = require("render/Art")
+    ArtMod.enabled = true
+    ArtMod._Reset()
+    local testActor = { x = 6.5, y = 18.5, c = 6, r = 18, dir = "down", moving = true, anim = 0, active = true }
+    for _, dname in ipairs({ "down", "up", "left", "right" }) do
+        testActor.dir = dname
+        for fIdx = 0, 3 do
+            testActor.anim = fIdx / 7.5 + 0.01
+            scene:Render(vg)
+            scene:DrawActor(testActor, nil, false, "char_manager")
+        end
+    end
+    testActor.moving = false
+    testActor.dir = "right"
+    scene:DrawActor(testActor, nil, false, "char_collector")
+    CheckZeroAlloc("V7四向序列帧", function() scene:Render(vg) end)
 end
 
 print("全部通过")

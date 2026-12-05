@@ -54,6 +54,13 @@ end
 local function DrawSpriteBox(name, wx, wy, ww, wh, flipX, alpha)
     return Art.Draw(nv, name, OX + wx * Z, OY + wy * Z, ww * Z, wh * Z, alpha, flipX)
 end
+local function DrawSpriteFrame(name, col, row, wx, wy, ww, wh, flipX, alpha)
+    local e = Art.Meta(name)
+    if e and e.fw and e.fh then
+        return Art.Sub(nv, name, col * e.fw, row * e.fh, e.fw, e.fh, OX + wx * Z, OY + wy * Z, ww * Z, wh * Z, alpha, flipX)
+    end
+    return Art.Draw(nv, name, OX + wx * Z, OY + wy * Z, ww * Z, wh * Z, alpha, flipX)
+end
 
 -- 柔和暗棕接触阴影（椭圆贴地）
 local SHADOW_COL = { 34, 18, 10 }
@@ -130,6 +137,25 @@ local BUILD_SEL = { 255, 214, 72 }
 local BUILD_OK = { 82, 196, 110 }
 local BUILD_BAD = { 222, 76, 72 }
 local DOOR_MAT_FRAME = { 255, 216, 120 }
+
+local SAY_BG_CUST    = { 255, 250, 234 }
+local SAY_BD_CUST    = { 112, 74, 42 }
+local SAY_TXT_CUST   = { 68, 42, 22 }
+local SAY_BG_WARN    = { 255, 226, 218 }
+local SAY_BD_WARN    = { 196, 62, 52 }
+local SAY_TXT_WARN   = { 154, 34, 28 }
+local SAY_BG_ANGRY   = { 252, 206, 200 }
+local SAY_BD_ANGRY   = { 184, 36, 32 }
+local SAY_TXT_ANGRY  = { 142, 20, 18 }
+local SAY_BG_STAFF   = { 232, 248, 236 }
+local SAY_BD_STAFF   = { 58, 128, 76 }
+local SAY_TXT_STAFF  = { 30, 88, 46 }
+local SAY_BG_PLAYER  = { 255, 242, 204 }
+local SAY_BD_PLAYER  = { 176, 114, 32 }
+local SAY_TXT_PLAYER = { 104, 58, 14 }
+local OPT_SAY        = { bold = true, alpha = 255 }
+local OPT_SAY_FADE   = { bold = true, alpha = 155 }
+local SAY_W          = {}
 
 -- 优雅丝绒围栏位置（代替工地路障）
 local ZONE_ROPES = {
@@ -226,6 +252,9 @@ function SceneView:Init(props)
         { id = "gallery", active = false, x = 0, y = 0, w = 0, h = 0 },
         { id = "corridor", active = false, x = 0, y = 0, w = 0, h = 0 },
     }
+    self.speechBoxes = {}
+    for i = 1, 32 do self.speechBoxes[i] = { x = 0, y = 0, w = 0, h = 0 } end
+    self.nSpeech = 0
     -- 注意：字段名带下划线 build_，绝不命名为 build 避免 Widget.__newindex 与 setter 冲突
     self.build_ = {
         active = false,
@@ -508,10 +537,11 @@ function SceneView:HandleTap(x, y)
     end
     local wx, wy = Camera.ToWorld(x, y)
     if World.TapTip and World.TapTip(wx, wy) then return end
+    if World.TapServiceAt and World.TapServiceAt(wx, wy) then return end
     local c, r = floor(wx / 8), floor(wy / 8)
     local fy = wy / 8 - r
     local kBelow = Map.Kind(c, r + 1)
-    if (kBelow == "shelf" or kBelow == "cabinet") and fy > 0.35 then r = r + 1 end
+    if (kBelow == "shelf" or kBelow == "cabinet" or kBelow == "counter" or kBelow == "bar") and fy > 0.35 then r = r + 1 end
     if r < 0 then r = 0 end
     World.Tap(c, r)
 end
@@ -961,6 +991,10 @@ function SceneView:DrawCounterItem(it)
         local v = World.checkoutT / max(0.01, World.checkoutNeed)
         W(x0 + 3, sy - 4, ww - 6, 3, C.ink)
         W(x0 + 4, sy - 3, max(1, floor((ww - 8) * min(1, v) + 0.5)), 1, C.green)
+    elseif not self.build_.active and World.HasCounterWork()
+        and World.player and World.player.state ~= "toCashier" and World.player.state ~= "cashiering" then
+        local hop = abs(sin(self.t * 4.5)) * 3
+        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我收银", 11, C.goldHi, "center", 255)
     end
 end
 
@@ -979,6 +1013,10 @@ function SceneView:DrawBarItem(it)
         local prog = min(1, World.brewT / max(0.01, World.brewNeed))
         W(x0 + 4, sy - 5, ww - 8, 3, C.ink)
         W(x0 + 5, sy - 4, max(1, floor((ww - 10) * prog + 0.5)), 1, drink.color)
+    elseif not self.build_.active and World.HasBarWork()
+        and World.player and World.player.state ~= "toBar" and World.player.state ~= "brewing" then
+        local hop = abs(sin(self.t * 4.5)) * 3
+        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我榨汁", 11, C.goldHi, "center", 255)
     end
     if World.dingT < 0.7 then
         local a = floor(255 * (1 - World.dingT / 0.7))
@@ -1038,13 +1076,12 @@ function SceneView:DrawTree(i)
 end
 
 -- ---------------------------------------------------------------------------
--- 人物绘制（HD 32-bit 角色贴图 + 行走微晃 + Sprites.Char 程序兜底）
+-- 人物绘制（HD 32-bit 四向行走序列帧 + Sprites.Char 程序兜底）
 -- ---------------------------------------------------------------------------
 function SceneView:DrawActor(a, pal, isCust, spriteKey)
     if a.active == false then return end
     local sitting = isCust and a.state == "sit"
-    local moving = a.moving or (a.vx ~= nil and not a.turned) or a.turned
-    local bobPx = moving and abs(sin((a.anim or self.t) * 8)) * 1.1 or 0
+    local moving = (not sitting) and (a.moving or (a.vx ~= nil and not a.turned) or a.turned)
     local wx, wy = a.x * 8, a.y * 8
 
     ContactShadow(wx - 4, wy + 1.5, 8, 3, 72)
@@ -1059,8 +1096,24 @@ function SceneView:DrawActor(a, pal, isCust, spriteKey)
         end
     end
 
-    local drawY = wy + 3 - 15 - bobPx + (sitting and 1.2 or 0)
-    if DrawSpriteBox(spr, wx - 5.5, drawY, 11, 15, a.dir == "left") then
+    local dir = a.dir
+    local row, flipX = 0, false
+    if dir == "up" then
+        row = 1
+    elseif dir == "right" then
+        row = 2
+    elseif dir == "left" then
+        row = 2
+        flipX = true
+    end
+    local col = 0
+    if moving then
+        local rate = (a.vx ~= nil) and 1.5 or 7.5
+        col = floor((a.anim or 0) * rate) % 4
+    end
+
+    local drawY = wy + 3 - 15 + (sitting and 1.2 or 0)
+    if DrawSpriteFrame(spr, col, row, wx - 5.5, drawY, 11, 15, flipX) then
         return
     end
 
@@ -1132,6 +1185,68 @@ function SceneView:DrawBubble(cust)
         end
     end
     OY = saveOY
+end
+
+function SceneView:DrawSpeech(a, hasBubble, l)
+    if self.build_.active or not a or a.active == false or not a.say or a.say == "" then return end
+    if not Camera.IsVisible(a.x * 8 - 18, a.y * 8 - 40, 36, 48, 16) then return end
+    local fade = (a.sayT and a.sayT < 0.35)
+    local alpha = fade and 155 or 235
+    local tone = a.sayTone
+    local bg, bd, tc = SAY_BG_CUST, SAY_BD_CUST, SAY_TXT_CUST
+    if tone == "staff" then
+        bg, bd, tc = SAY_BG_STAFF, SAY_BD_STAFF, SAY_TXT_STAFF
+    elseif tone == "player" then
+        bg, bd, tc = SAY_BG_PLAYER, SAY_BD_PLAYER, SAY_TXT_PLAYER
+    elseif tone == "warn" then
+        bg, bd, tc = SAY_BG_WARN, SAY_BD_WARN, SAY_TXT_WARN
+    elseif tone == "angry" then
+        bg, bd, tc = SAY_BG_ANGRY, SAY_BD_ANGRY, SAY_TXT_ANGRY
+    end
+
+    local tw = SAY_W[a.say]
+    if not tw then
+        tw = Pix.TextWidth(a.say, 9.5, true, true)
+        SAY_W[a.say] = tw
+    end
+    local pw = tw + 10
+    local ph = 16
+    local ax = OX + a.x * 8 * Z
+    local headOffset = hasBubble and (a.y * 8 - 29) or (a.y * 8 - 14)
+    local sy = floor(OY + headOffset * Z - ph - 3)
+    local sx = floor(ax - pw * 0.5)
+    if l then
+        sx = max(l.x + 6, min(l.x + l.w - pw - 6, sx))
+        sy = max(l.y + 42, sy)
+    end
+    for _ = 1, 2 do
+        local bumped = false
+        for i = 1, self.nSpeech do
+            local sb = self.speechBoxes[i]
+            if sx < sb.x + sb.w + 2 and sx + pw + 2 > sb.x and sy < sb.y + sb.h + 2 and sy + ph + 2 > sb.y then
+                sy = sb.y - ph - 2
+                bumped = true
+            end
+        end
+        if not bumped then break end
+    end
+    if l then sy = max(l.y + 42, sy) end
+    if self.nSpeech < 32 then
+        self.nSpeech = self.nSpeech + 1
+        local sb = self.speechBoxes[self.nSpeech]
+        sb.x, sb.y, sb.w, sb.h = sx, sy, pw, ph
+    end
+    if nvgRoundedRect then
+        nvgBeginPath(nv); nvgRoundedRect(nv, sx, sy, pw, ph, 5)
+        nvgFillColor(nv, Pix.rgba(bg, alpha)); nvgFill(nv)
+        if nvgStroke then
+            nvgBeginPath(nv); nvgRoundedRect(nv, sx, sy, pw, ph, 5)
+            nvgStrokeWidth(nv, 1.2); nvgStrokeColor(nv, Pix.rgba(bd, alpha)); nvgStroke(nv)
+        end
+    else
+        Pix.Rect(nv, sx, sy, pw, ph, bg, alpha)
+    end
+    Pix.UiText(nv, sx + pw * 0.5, sy + 2.5, a.say, 9.5, tc, "center", fade and OPT_SAY_FADE or OPT_SAY)
 end
 
 function SceneView:DrawLockedZones(l)
@@ -1390,6 +1505,7 @@ end
 
 function SceneView:Render(nvg)
     if self.furnVer ~= State.version then self:SyncFurnPool() end
+    self.nSpeech = 0
     local l = self:GetAbsoluteLayout()
     nv = nvg
     Art.Tick(nvg)
@@ -1481,11 +1597,28 @@ function SceneView:Render(nvg)
         Sprites.Cup(nv, OX + floor((br.x * 8 - 1.5) * Z), OY + floor((br.y * 8 - 17 - hop) * Z), Z * 0.25,
             dk.color, 1)
     end
+    if p and p.carry then
+        local dk = Config.DRINKS[p.carry]
+        if dk then
+            local hop = (floor(self.t * 3) % 2 == 0) and 0 or 1
+            Sprites.Cup(nv, OX + floor((p.x * 8 - 1.5) * Z), OY + floor((p.y * 8 - 17 - hop) * Z), Z * 0.25,
+                dk.color, 1)
+        end
+    end
     for _, cust in ipairs(World.customers) do
         if Camera.IsVisible(cust.x * 8 - 8, cust.y * 8 - 24, 16, 24, 16) then
             self:DrawBubble(cust)
         end
     end
+    for _, cust in ipairs(World.customers) do
+        if cust.say then
+            local hb = cust.bubble ~= nil and not ((cust.bubble == "heart" or cust.bubble == "angry") and cust.bubbleT > 1.2)
+            self:DrawSpeech(cust, hb, l)
+        end
+    end
+    self:DrawSpeech(World.cashier, false, l)
+    self:DrawSpeech(World.barista, false, l)
+    self:DrawSpeech(World.player, false, l)
     for _, tp in ipairs(World.tips) do
         if tp.active then
             local hop = (floor(self.t * 3) % 2 == 0) and 0 or 1

@@ -41,7 +41,7 @@ end
 
 -- ---------------- 画面 ----------------
 -- 1 上午营业：用迁移标准布景开店以便演示店内全自动经营与弹窗
-State.Load({ version = 3, coins = 500, stats = { earned = 1200 } })
+State.Load({ version = 3, coins = 500, stats = { earned = 1200 }, upgrades = { cashier = 1, barista = 1 } })
 World.Reset()
 for t = 1, 8 do State.InvAdd(State.MakeKey(t + 4, (t % 3) + 3), 1) end
 for i = 1, 2 do State.FillShelf(i, 4, true) end
@@ -145,17 +145,21 @@ Hud.OpenShelf(2)
 Shot("12_shelf")
 Hud.CloseModal()
 Hud.OpenUpgrade()
+ClickModal("cell", 2)
+Step(0.25)
 Shot("13_upgrade")
 Hud.CloseModal()
 -- 打烊结算（v2 不阻塞直接自动推进天数，随后手动唤起昨日简报）
 local day0 = State.data.day
 State.data.dayTime = Config.DAY_LENGTH
-for _ = 1, 60 * 10 do
+for _ = 1, 60 * 30 do
     H.updateFn("Update", H.ev)
     if State.data.day > day0 then break end
 end
-if World.lastReport then Hud.OpenSummary(World.lastReport) end
-Step(0.3)
+if World.lastReport then
+    Hud.OpenSummary(World.lastReport)
+    Step(0.25)
+end
 Shot("14_summary")
 
 -- 15 封面合集：20 书名 × 6 品质
@@ -283,6 +287,7 @@ State.Load({
     version = 3,
     coins = 1200,
     stats = { earned = 5000 },
+    upgrades = { cashier = 1, barista = 1 },
     zones = { front = true, reading = true, gallery = true, corridor = true },
     cabinets = { "1:6", "3:5", "9:6", "14:5" },
 })
@@ -297,8 +302,11 @@ for i = 1, Map.SHELF_CAP do
         State.FillShelf(i, 4, true)
     end
 end
-for _ = 1, 10 do World.Spawn() end
-Step(1.5)
+for _ = 1, 8 do
+    World.Spawn()
+    Step(0.45)
+end
+if World.cashier and World.cashier.active then World.cashier.say = "欢迎光临！"; World.cashier.sayT = 2.0; World.cashier.sayTone = "staff" end
 Camera.SetState(56, 138, 3.5)
 Step(0.1)
 Shot("39_v5_decorated_hd")

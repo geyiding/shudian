@@ -435,6 +435,14 @@ local function Bot()
     if World.hint == "empty" and State.data.coins >= Config.BOXES[1].cost then
         Hud.OpenShop()
     end
+    local ps = World.player and World.player.state
+    if ps == "idle" or ps == "patrol" or ps == "toStock" then
+        if World.HasCounterWork and World.HasCounterWork() then
+            World.ServeCounter()
+        elseif World.HasBarWork and World.HasBarWork() then
+            World.ServeBar()
+        end
+    end
 end
 
 

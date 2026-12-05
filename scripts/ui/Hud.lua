@@ -48,6 +48,8 @@ local COL_WINE_BOX = { 166, 48, 56 }
 local COL_LOCK_OV  = { 34, 24, 20 }
 local COL_KEY_BG   = { 248, 236, 212 }
 local COL_KEY_PRS  = { 255, 208, 120 }
+local COL_NET_POS  = { 226, 246, 224 }
+local COL_NET_NEG  = { 252, 226, 222 }
 
 local hudT = 0
 local lvPulseT = 0
@@ -293,7 +295,9 @@ function Hud.ShowDayBanner(report)
     if report.pct then
         pctStr = (report.pct >= 0) and (" ↑" .. report.pct .. "%") or (" ↓" .. math.abs(report.pct) .. "%")
     end
-    banner.text = "第" .. report.day .. "天 · 营收 ¥" .. report.rev .. pctStr .. "（点击看日报）"
+    local net = report.net or ((report.rev or 0) - (report.spent or 0))
+    local netStr = (net >= 0) and ("盈+¥" .. net) or ("亏-¥" .. math.abs(net))
+    banner.text = "第" .. report.day .. "天 · 营收¥" .. report.rev .. " · " .. netStr .. pctStr .. "（看日报）"
     banner.t = Config.REPORT_BANNER_SEC or 3.0
 end
 
@@ -467,11 +471,11 @@ local function SubTabs(w, nvg, px, py, pw, tabs, activeIdx, dotIdx)
     end
 end
 
-local function BottomButtons(w, nvg, px, py, pw, ph, leftLabel, leftKind, rightLabel, rightStyle, rightKind)
+local function BottomButtons(w, nvg, px, py, pw, ph, leftLabel, leftKind, rightLabel, rightStyle, rightKind, leftStyle)
     local by = py + ph - 58
     local bw1 = floor((pw - 24 - 8) * 0.36)
     local bw2 = pw - 24 - 8 - bw1
-    Btn(w, nvg, leftKind or "close", 0, px + 12, by, bw1, 44, leftLabel, "cream")
+    Btn(w, nvg, leftKind or "close", 0, px + 12, by, bw1, 44, leftLabel, leftStyle or "cream")
     Btn(w, nvg, rightKind or "ok", 0, px + 20 + bw1, by, bw2, 44, rightLabel, rightStyle)
 end
 
@@ -1047,7 +1051,7 @@ end
 -- 升级 / 装修 / 扩建
 -- ---------------------------------------------------------------------------
 Panels.upgrade = {}
-local upView = { ver = -1, sel = 0, lv = {}, l1 = "", l2 = "", btn = "", style = "disabled" }
+local upView = { ver = -1, sel = 0, lv = {}, l1 = "", l2 = "", btn = "", style = "disabled", leftLbl = "关闭", leftKind = "close", leftStyle = "cream" }
 local decView = { ver = -1, sel = 0, status = {}, statusCol = {}, btn = "", style = "disabled", l1 = "", l2 = "" }
 local zoneView = { ver = -1, sel = 0, status = {}, statusCol = {}, btn = "", style = "disabled", l1 = "", l2 = "" }
 
@@ -1083,22 +1087,62 @@ local function RefreshUp(sel)
     upView.ver, upView.sel = State.version, sel
     for i, up in ipairs(Config.UPGRADES) do
         local lv = State.Level(up.id)
-        upView.lv[i] = (lv >= #up.costs) and "满级" or ("Lv" .. lv .. "/" .. #up.costs)
+        if up.id == "cashier" or up.id == "barista" then
+            if lv == 0 then
+                upView.lv[i] = "未雇(自做)"
+            else
+                local on = (up.id == "cashier") and State.CashierOnDuty() or State.BaristaOnDuty()
+                upView.lv[i] = on and ((lv >= #up.costs) and "值班·满级" or ("值班 " .. lv .. "/" .. #up.costs)) or "休息(自做)"
+            end
+        else
+            upView.lv[i] = (lv >= #up.costs) and "满级" or ("Lv" .. lv .. "/" .. #up.costs)
+        end
     end
     local up = Config.UPGRADES[sel]
     local lv = State.Level(up.id)
     local cost = State.UpgradeCost(up.id)
+    local isStaff = (up.id == "cashier" or up.id == "barista")
     upView.l1 = up.desc
-    if cost then
-        upView.l2 = "Lv" .. lv .. " → Lv" .. (lv + 1)
-        if State.data.coins >= cost then
-            upView.btn, upView.style = "升级 ¥" .. cost, "buy"
+    if isStaff then
+        local on = (lv >= 1) and ((up.id == "cashier") and State.CashierOnDuty() or State.BaristaOnDuty())
+        if lv == 0 then
+            upView.l2 = "当前：自己点选服务 · 雇佣后全自动"
+            upView.leftLbl, upView.leftKind, upView.leftStyle = "关闭", "close", "cream"
+            if State.data.coins >= cost then
+                upView.btn, upView.style = "招聘 ¥" .. cost, "buy"
+            else
+                upView.btn, upView.style = "差 ¥" .. (cost - State.data.coins), "disabled"
+            end
         else
-            upView.btn, upView.style = "差 ¥" .. (cost - State.data.coins), "disabled"
+            upView.leftLbl = on and "改自己做" or "恢复值班"
+            upView.leftKind = "duty"
+            upView.leftStyle = on and "info" or "buy"
+            local modeTxt = on and "值班中 · " or "自己做中 · "
+            if cost then
+                upView.l2 = modeTxt .. "Lv" .. lv .. " → Lv" .. (lv + 1)
+                if State.data.coins >= cost then
+                    upView.btn, upView.style = "升级 ¥" .. cost, "buy"
+                else
+                    upView.btn, upView.style = "差 ¥" .. (cost - State.data.coins), "disabled"
+                end
+            else
+                upView.l2 = on and "满级 · 自动值班中" or "满级 · 当前自己做"
+                upView.btn, upView.style = "已满级", "disabled"
+            end
         end
     else
-        upView.l2 = "已满级"
-        upView.btn, upView.style = "已满级", "disabled"
+        upView.leftLbl, upView.leftKind, upView.leftStyle = "关闭", "close", "cream"
+        if cost then
+            upView.l2 = "Lv" .. lv .. " → Lv" .. (lv + 1)
+            if State.data.coins >= cost then
+                upView.btn, upView.style = "升级 ¥" .. cost, "buy"
+            else
+                upView.btn, upView.style = "差 ¥" .. (cost - State.data.coins), "disabled"
+            end
+        else
+            upView.l2 = "已满级"
+            upView.btn, upView.style = "已满级", "disabled"
+        end
     end
     return upView
 end
@@ -1190,7 +1234,7 @@ function Panels.upgrade.draw(w, nvg, l)
         Inset(nvg, px + 12, dy, pw - 24, 62)
         Pix.UiText(nvg, px + 22, dy + 10, u.l1, 13, TC.textDk, "left", OPT_LB)
         Pix.UiText(nvg, px + 22, dy + 34, u.l2, 12, TC.amberDk, "left", OPT_L)
-        BottomButtons(w, nvg, px, py, pw, ph, "关闭", "close", u.btn, u.style, "ok")
+        BottomButtons(w, nvg, px, py, pw, ph, u.leftLbl, u.leftKind, u.btn, u.style, "ok", u.leftStyle)
     elseif cur.tab == 2 then
         local dv = RefreshDecor(cur.decSel)
         local cw = floor((pw - 24 - 6) / 2)
@@ -1245,13 +1289,26 @@ function Panels.upgrade.click(kind, i)
         if cur.tab == 1 then cur.sel = i
         elseif cur.tab == 2 then cur.decSel = i
         else cur.zoneSel = i end
+    elseif kind == "duty" then
+        if cur.tab == 1 then
+            local up = Config.UPGRADES[cur.sel]
+            local ok, on = State.ToggleStaffDuty(up.id)
+            if ok then
+                Audio.Play("click", 0.7)
+                Hud.Toast(on and (up.name .. " 已恢复值班") or (up.name .. " 已切为自己做"))
+                SaveNow(false)
+            else
+                Hud.Toast(on)
+            end
+        end
     elseif kind == "ok" then
         if cur.tab == 1 then
             local up = Config.UPGRADES[cur.sel]
             local ok, msg = State.BuyUpgrade(up.id)
             if ok then
                 Audio.Play("order", 0.8)
-                Hud.Toast(up.name .. " 升级成功")
+                local hired = (up.id == "cashier" or up.id == "barista") and State.Level(up.id) == 1
+                Hud.Toast(hired and ("已招聘 " .. up.name) or (up.name .. " 升级成功"))
                 seenUpMask = RefreshView().upMask
                 SaveNow(false)
             else
@@ -1605,10 +1662,21 @@ function Panels.confirm.click(kind)
 end
 
 -- ---------------------------------------------------------------------------
--- 打烊结算（昨日简报）
+-- 打烊结算（图书对账 + 今日盈亏简报）
 -- ---------------------------------------------------------------------------
 Panels.summary = {}
-local sumView = { rows = {}, title = "", total = "¥0", spent = "¥0", spentCol = TC.textDk, rep = "+0", repCol = TC.greenDk, served = "0人", lost = "0人" }
+local sumView = {
+    rows = {}, title = "", total = "¥0", spent = "¥0", spentCol = TC.textDk,
+    net = "+¥0", netCol = TC.greenDk, netBg = COL_NET_POS,
+    rep = "+0", repCol = TC.greenDk, guestLine = "接待 0人 · 流失 0人",
+    soldCount = "0本", rentedCount = "0本", booksInStore = "0本", booksOut = "0本",
+}
+local BOOK_ROWS = {
+    { label = "今日售出", field = "soldCount",    col = TC.amberDk },
+    { label = "今日借出", field = "rentedCount",  col = TC.blueDk },
+    { label = "店内余书", field = "booksInStore", col = TC.greenDk },
+    { label = "外借在途", field = "booksOut",     col = TC.textDk },
+}
 local SUM_ROWS = {
     { icon = "ic_books", label = "卖书", key = "sell" },
     { icon = "ic_books", label = "借书", key = "rent" },
@@ -1628,51 +1696,87 @@ function Hud.OpenSummary(report)
         total = total + n
         sumView.rows[i] = "¥" .. n
     end
+    local spent = t.spent or 0
+    local net = (report and report.net) or (total - spent)
+    local booksInStore = (report and report.booksInStore) or State.BooksInStore()
+    local booksOut = (report and report.booksOut) or #(State.data.rentals or {})
+
+    sumView.soldCount = (t.soldCount or 0) .. "本"
+    sumView.rentedCount = (t.rentedCount or 0) .. "本"
+    sumView.booksInStore = booksInStore .. "本"
+    sumView.booksOut = booksOut .. "本"
+
     sumView.total = "¥" .. Pix.NumComma(total)
-    sumView.spent = ((t.spent or 0) > 0) and ("-¥" .. Pix.NumComma(t.spent)) or "¥0"
-    sumView.spentCol = ((t.spent or 0) > 0) and TC.wine or TC.textDk
+    sumView.spent = (spent > 0) and ("-¥" .. Pix.NumComma(spent)) or "¥0"
+    sumView.spentCol = (spent > 0) and TC.wine or TC.textDk
+    sumView.net = (net >= 0) and ("+¥" .. Pix.NumComma(net)) or ("-¥" .. Pix.NumComma(-net))
+    sumView.netCol = (net >= 0) and TC.greenDk or TC.wine
+    sumView.netBg = (net >= 0) and COL_NET_POS or COL_NET_NEG
+
     local rep = t.rep or 0
     sumView.rep = (rep >= 0) and ("+" .. rep) or tostring(rep)
     sumView.repCol = (rep >= 0) and TC.greenDk or TC.wine
-    sumView.served = (t.served or 0) .. "人"
-    sumView.lost = (t.lost or 0) .. "人"
+    sumView.guestLine = "接待 " .. (t.served or 0) .. "人 · 流失 " .. (t.lost or 0) .. "人"
     Open({ kind = "summary", closable = true })
-    print(string.format("[Hud] 日报 第%d天 收入%d 进货%d 口碑%+d", dayNum, total, t.spent or 0, rep))
+    print(string.format("[Hud] 日报 第%d天 收入%d 支出%d 盈亏%+d 售%d 借%d 余%d",
+        dayNum, total, spent, net, t.soldCount or 0, t.rentedCount or 0, booksInStore))
 end
 
 function Panels.summary.draw(w, nvg, l)
-    local ph = 432
+    local ph = 472
     local px, py, pw = Frame(w, nvg, l, ph, sumView.title, true)
-    local x1, x2 = px + 24, px + pw - 24
-    local y = py + 44
-    Inset(nvg, px + 12, y - 6, pw - 24, 316)
-    for i, r in ipairs(SUM_ROWS) do
-        Theme.Icon(nvg, r.icon, x1 + 9, y + 8, 18)
-        Pix.UiText(nvg, x1 + 24, y, r.label, 14, TC.textDk, "left", OPT_L)
-        Pix.UiText(nvg, x2, y, sumView.rows[i], 14, TC.textDk, "right", OPT_RB)
-        y = y + 25
+    local halfW = floor((pw - 36) / 2)
+
+    -- 卡片1：图书对账（售出 / 借出 / 店内余书 / 外借在途）
+    local y1 = py + 36
+    Inset(nvg, px + 12, y1, pw - 24, 96)
+    Pix.UiText(nvg, px + 22, y1 + 8, "图书对账", 13, TC.woodDk, "left", OPT_LB)
+    Pix.UiText(nvg, px + pw - 22, y1 + 9, "含书架/展柜/书库", 11, TC.textSub, "right", OPT_R)
+    for i, br in ipairs(BOOK_ROWS) do
+        local col = (i - 1) % 2
+        local row = (i - 1) // 2
+        local cx = px + 20 + col * (halfW + 8)
+        local cy = y1 + 32 + row * 28
+        Pix.RectF(nvg, cx, cy, halfW - 6, 22, COL_KEY_BG, 210)
+        Pix.UiText(nvg, cx + 6, cy + 4, br.label, 12, TC.textDk, "left", OPT_L)
+        Pix.UiText(nvg, cx + halfW - 12, cy + 3, sumView[br.field], 13, br.col, "right", OPT_RB)
     end
-    Pix.RectF(nvg, x1, y + 2, x2 - x1, 1.5, TC.creamEdge)
-    y = y + 10
-    Theme.Icon(nvg, "ic_coin", x1 + 9, y + 10, 20)
-    Pix.UiText(nvg, x1 + 24, y + 2, "总收入", 15, TC.textDk, "left", OPT_LB)
-    Pix.UiText(nvg, x2, y - 2, sumView.total, 20, TC.textMoney, "right", OPT_RB)
-    y = y + 32
+
+    -- 卡片2：今日经营收支与盈亏
+    local y2 = y1 + 104
+    Inset(nvg, px + 12, y2, pw - 24, 260)
+    Pix.UiText(nvg, px + 22, y2 + 8, "经营收支对账", 13, TC.woodDk, "left", OPT_LB)
+    Pix.UiText(nvg, px + pw - 22, y2 + 9, sumView.guestLine, 11, TC.textSub, "right", OPT_R)
+    for i, r in ipairs(SUM_ROWS) do
+        local col = (i - 1) % 2
+        local row = (i - 1) // 2
+        local cx = px + 20 + col * (halfW + 8)
+        local cy = y2 + 32 + row * 26
+        Theme.Icon(nvg, r.icon, cx + 8, cy + 9, 15)
+        Pix.UiText(nvg, cx + 22, cy + 2, r.label, 12, TC.textDk, "left", OPT_L)
+        Pix.UiText(nvg, cx + halfW - 10, cy + 2, sumView.rows[i], 12, TC.textDk, "right", OPT_RB)
+    end
+
+    local x1, x2 = px + 22, px + pw - 22
+    Pix.RectF(nvg, x1, y2 + 114, x2 - x1, 1.5, TC.creamEdge)
+    local y = y2 + 122
+    Theme.Icon(nvg, "ic_coin", x1 + 9, y + 8, 18)
+    Pix.UiText(nvg, x1 + 24, y + 1, "今日收入", 14, TC.textDk, "left", OPT_LB)
+    Pix.UiText(nvg, x2, y - 1, sumView.total, 17, TC.textMoney, "right", OPT_RB)
+    y = y + 28
     Theme.Icon(nvg, "ic_box", x1 + 9, y + 8, 18)
-    Pix.UiText(nvg, x1 + 24, y, "进货", 14, TC.textDk, "left", OPT_L)
-    Pix.UiText(nvg, x2, y, sumView.spent, 14, sumView.spentCol, "right", OPT_RB)
-    y = y + 25
+    Pix.UiText(nvg, x1 + 24, y + 1, "今日支出", 14, TC.textDk, "left", OPT_L)
+    Pix.UiText(nvg, x2, y + 1, sumView.spent, 14, sumView.spentCol, "right", OPT_RB)
+    y = y + 28
+    Pix.RectF(nvg, x1 - 2, y, x2 - x1 + 4, 36, sumView.netBg, 235)
+    Theme.Icon(nvg, "ic_report", x1 + 9, y + 18, 18)
+    Pix.UiText(nvg, x1 + 24, y + 9, "今日盈亏", 15, TC.woodDk, "left", OPT_LB)
+    Pix.UiText(nvg, x2 - 4, y + 6, sumView.net, 19, sumView.netCol, "right", OPT_RB)
+    y = y + 44
     Theme.Icon(nvg, "ic_rep", x1 + 9, y + 8, 18)
-    Pix.UiText(nvg, x1 + 24, y, "口碑", 14, TC.textDk, "left", OPT_L)
-    Pix.UiText(nvg, x2, y, sumView.rep, 14, sumView.repCol, "right", OPT_RB)
-    y = y + 25
-    Theme.Icon(nvg, "ic_report", x1 + 9, y + 8, 18)
-    Pix.UiText(nvg, x1 + 24, y, "接待", 14, TC.textDk, "left", OPT_L)
-    Pix.UiText(nvg, x2, y, sumView.served, 14, TC.textDk, "right", OPT_RB)
-    y = y + 25
-    Theme.Icon(nvg, "ic_clerk", x1 + 9, y + 8, 18)
-    Pix.UiText(nvg, x1 + 24, y, "流失", 14, TC.textDk, "left", OPT_L)
-    Pix.UiText(nvg, x2, y, sumView.lost, 14, TC.textDk, "right", OPT_RB)
+    Pix.UiText(nvg, x1 + 24, y, "口碑变化", 13, TC.textDk, "left", OPT_L)
+    Pix.UiText(nvg, x2, y, sumView.rep, 13, sumView.repCol, "right", OPT_RB)
+
     Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "收下简报", "primary")
     AddHit(w, "panel", 0, px, py, pw, ph)
 end
@@ -1974,7 +2078,7 @@ local buildUi = {
 }
 
 local function HitTestCanvas(w, event)
-    if not event then return nil end
+    if not w or not event or not w.nHits then return nil end
     for k = w.nHits, 1, -1 do
         local h = w.hits[k]
         if In(event.x, event.y, h.x, h.y, h.w, h.h) then
@@ -1994,7 +2098,7 @@ function HitCanvas:Init(props)
     end
     props.onPointerUp = function(event, widget) widget.down = false end
     props.onPointerLeave = function(event, widget) widget.down = false end
-    props.onClick = function(event, widget)
+    props.onClick = function(widget, event)
         local h = HitTestCanvas(widget, event)
         if h and widget.props.onHit then
             Audio.Play("click", 0.6)

@@ -268,7 +268,11 @@ end
 
 -- ---------------------------------------------------------------- 新档 / v1→v2→v3 迁移
 local function EmptyToday(rep)
-    return { sell = 0, rent = 0, drink = 0, seat = 0, order = 0, tip = 0, spent = 0, served = 0, lost = 0, rep = 0, repStart = rep or 0 }
+    return {
+        sell = 0, rent = 0, drink = 0, seat = 0, order = 0, tip = 0,
+        spent = 0, served = 0, lost = 0, rep = 0, repStart = rep or 0,
+        soldCount = 0, rentedCount = 0,
+    }
 end
 
 function State.NewData()
@@ -288,6 +292,7 @@ function State.NewData()
         shelfMode = {},
         rentals = {},
         upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0 },
+        staffDuty = { cashier = true, barista = true },
         pity = { [3] = 0, [4] = 0, [5] = 0 },
         zones = { front = true },
         layout = {},
@@ -417,6 +422,10 @@ function State.Load(tbl)
                 d.upgrades.stamina = Clamp(oldSpeed + 1, 0, MaxUpLv("stamina"))
             end
         end
+    end
+    if type(tbl.staffDuty) == "table" then
+        d.staffDuty.cashier = tbl.staffDuty.cashier ~= false
+        d.staffDuty.barista = tbl.staffDuty.barista ~= false
     end
 
     if type(tbl.pity) == "table" then
@@ -679,6 +688,10 @@ function State.Serialize(extraBooks)
         shelfMode = shelfMode,
         rentals = rentals,
         upgrades = up,
+        staffDuty = {
+            cashier = (not d.staffDuty) or (d.staffDuty.cashier ~= false),
+            barista = (not d.staffDuty) or (d.staffDuty.barista ~= false),
+        },
         pity = {
             ["3"] = d.pity[3] or 0,
             ["4"] = d.pity[4] or 0,
@@ -1040,6 +1053,34 @@ function State.IsShopReady()
         and State.CountPlaced("read_table") >= 1
 end
 
+function State.HasCashier()
+    return State.Level("cashier") >= 1
+end
+
+function State.HasBarista()
+    return State.Level("barista") >= 1
+end
+
+function State.CashierOnDuty()
+    local d = State.data
+    return State.HasCashier() and (not d.staffDuty or d.staffDuty.cashier ~= false)
+end
+
+function State.BaristaOnDuty()
+    local d = State.data
+    return State.HasBarista() and (not d.staffDuty or d.staffDuty.barista ~= false)
+end
+
+function State.ToggleStaffDuty(id)
+    local d = State.data
+    if not d or (id ~= "cashier" and id ~= "barista") then return false, "无效岗位" end
+    if State.Level(id) < 1 then return false, "请先招聘该岗位" end
+    d.staffDuty = d.staffDuty or { cashier = true, barista = true }
+    d.staffDuty[id] = not (d.staffDuty[id] ~= false)
+    Touch()
+    return true, d.staffDuty[id]
+end
+
 function State.CashierTime()
     local arr = Config.STAFF.cashier
     return arr[Clamp(State.Level("cashier") + 1, 1, #arr)]
@@ -1080,7 +1121,12 @@ function State.BuyUpgrade(id)
     local cost = State.UpgradeCost(id)
     if not cost then return false, "已满级" end
     if not State.Spend(cost) then return false, "金币不足" end
-    State.data.upgrades[id] = State.Level(id) + 1
+    local nextLv = State.Level(id) + 1
+    State.data.upgrades[id] = nextLv
+    if (id == "cashier" or id == "barista") and nextLv == 1 then
+        State.data.staffDuty = State.data.staffDuty or { cashier = true, barista = true }
+        State.data.staffDuty[id] = true
+    end
     Touch()
     return true
 end
@@ -1169,6 +1215,7 @@ function State.DeliverOrder(idx)
     local got = State.Earn(ord.reward, "order")
     State.AddRep(ord.rep or 2)
     d.stats.orders = (d.stats.orders or 0) + 1
+    d.today.soldCount = (d.today.soldCount or 0) + 1
     table.remove(d.orders, idx)
     Touch()
     return true, got, ord.rep or 2, key
@@ -1335,6 +1382,22 @@ function State.BooksOnShelves()
     return n
 end
 
+function State.BooksOnCabinets()
+    local d = State.data
+    if not d or not d.cabinets then return 0 end
+    local n = 0
+    for i = 1, CABINET_COUNT do
+        if State.CabinetSlotActive(i) and d.cabinets[i] and d.cabinets[i] ~= "" then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function State.BooksInStore()
+    return State.BooksOnShelves() + State.BooksOnCabinets() + State.InvTotal()
+end
+
 function State.PlaceOnShelf(i, key, preferSlot)
     if not State.ShelfUnlocked(i) then return nil end
     if (State.data.inventory[key] or 0) <= 0 then return nil end
@@ -1491,7 +1554,9 @@ function State.SellBook(key, bonus, inCabinet)
     local price = State.BookPrice(key, inCabinet)
     if bonus and bonus > 0 then price = price * (1 + bonus) end
     local got = State.Earn(price, "sell")
-    State.data.stats.sold = State.data.stats.sold + 1
+    local d = State.data
+    d.stats.sold = d.stats.sold + 1
+    d.today.soldCount = (d.today.soldCount or 0) + 1
     local _, quality = State.BookInfo(key)
     if quality and quality.rep ~= 0 then State.AddRep(quality.rep) end
     return got, quality and quality.rep or 0
@@ -1503,6 +1568,7 @@ function State.RentBook(key)
     local d = State.data
     d.rentals[#d.rentals + 1] = { k = key, d = d.day + Config.RENT_DAYS }
     d.stats.rented = d.stats.rented + 1
+    d.today.rentedCount = (d.today.rentedCount or 0) + 1
     Touch()
     return got
 end

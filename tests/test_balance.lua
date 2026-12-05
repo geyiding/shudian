@@ -37,6 +37,11 @@ local function BotPlaceFurniture(typeId, rot)
 end
 
 local function PlayBotStep(strategy)
+    local ps = World.player.state
+    if ps == "idle" or ps == "patrol" or ps == "toStock" then
+        if World.HasCounterWork() then World.ServeCounter()
+        elseif World.HasBarWork() then World.ServeBar() end
+    end
     if strategy == "balanced" then
         -- 1. 交付委托
         for idx = #State.data.orders, 1, -1 do
