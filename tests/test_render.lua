@@ -25,7 +25,7 @@ local n = RenderAll("毛坯待机")
 assert(n > 300, "场景绘制太少，可能没画出来")
 assert(scene.z == 4.0, "360 宽屏下默认镜头缩放应为 4.0，实际 " .. scene.z)
 assert(World.phase == "setup" and not State.IsShopReady(), "开局应为未开店毛坯房")
-assert(texts["① 点右下「装修」买并摆好 收银台·书架·阅读桌"], "毛坯提示条没有显示")
+assert(texts["新手引导 1/5"] and texts["欢迎开张！点右下「装修」"], "开局新手引导对话框没有显示")
 
 local targetBefore = World.player.targetShelf
 local stateBefore = World.player.state
@@ -349,7 +349,7 @@ local totalBooks = State.InvTotal() + State.BooksOnShelves() + #World.InFlightBo
 local invSaved = 0
 for _, n2 in pairs(saved.inventory) do invSaved = invSaved + n2 end
 local shelfSaved = 0
-for i = 1, #saved.shelves do for s = 1, 4 do if saved.shelves[i][s] ~= "" then shelfSaved = shelfSaved + 1 end end end
+for i = 1, #saved.shelves do for s = 1, #saved.shelves[i] do if saved.shelves[i][s] and saved.shelves[i][s] ~= "" then shelfSaved = shelfSaved + 1 end end end
 assert(invSaved + shelfSaved == totalBooks, "存档丢书：" .. (invSaved + shelfSaved) .. " vs " .. totalBooks)
 
 -- 6.2 有云：本地领先 → 读本地，并允许云端保存
@@ -650,10 +650,13 @@ do
     H.Camera.Reset()
     RenderAll("贴图-丝绒围栏", true)
     World.brewDrink = nil
+    local savedPhase = World.phase
+    World.phase = "night"
     Hud.EnterBuildMode()
     Hud._ClickDockKind("tab", 1)
     RenderAll("贴图-建造Dock", true)
     Hud.ExitBuildMode(true)
+    World.phase = savedPhase
 
     for b = 1, 3 do
         boxfx:Play(b, { { key = State.MakeKey(b, 1), isNew = true }, { key = State.MakeKey(b + 3, 4), isNew = false }, { key = State.MakeKey(b + 6, 5), isNew = true } })
@@ -729,6 +732,11 @@ do
             char_worker = true, char_collector = true,
             -- V5 取消书架升级卡后 ic_shelf 仅作建造卡片缺图回退；自由扩建无固定展柜区 ic_cabinet 同作备用；镜头>=3.5x气泡固定用icons_24
             ic_shelf = true, ic_cabinet = true, icons_12 = true,
+            -- V9 改用胶囊圆角页签替代拉伸缺口书签 tab_mark；cover_06..20 为 V1 旧虚构封面临时保留，待后续逐批定制经典封面
+            tab_mark = true,
+            cover_06 = true, cover_07 = true, cover_08 = true, cover_09 = true, cover_10 = true,
+            cover_11 = true, cover_12 = true, cover_13 = true, cover_14 = true, cover_15 = true,
+            cover_16 = true, cover_17 = true, cover_18 = true, cover_19 = true, cover_20 = true,
         }
         local missed = {}
         for name, e in pairs(imgs) do
@@ -808,11 +816,19 @@ end
 do
     Hud.CloseModal()
     State.Load(nil)
-    -- 10.1 图鉴套装加成（集齐小说 1..4 触发 +10% 卖书加成）
-    for id = 1, 4 do State.data.collection[State.MakeKey(id, 3)] = true end
+    -- 10.1 图鉴套装加成（集齐小说 GENRE_SET_GOAL 本触发 +10% 卖书加成）
+    local gGoal = Config.GENRE_SET_GOAL or 10
+    local g1Collected = 0
+    for _, ti in ipairs(Config.TITLES) do
+        if ti.genre == 1 then
+            State.data.collection[State.MakeKey(ti.id, 3)] = true
+            g1Collected = g1Collected + 1
+            if g1Collected >= gGoal then break end
+        end
+    end
     State.Touch()
     assert(State.Bonuses().genreUnlocked[1] == true, "小说套装应该已激活")
-    assert(State.BookPrice("1:3") == math.floor(26 * 1.1 + 0.5), "图鉴套装未提高卖书价格")
+    assert(State.BookPrice("1:3") == math.floor(Config.TITLES[1].base * 1.1 + 0.5), "图鉴套装未提高卖书价格")
 
     -- 10.2 委托订单（生成 + 交付 + 结算字段）
     assert(#State.data.orders == Config.ORDER_MAX, "新档应生成 3 个委托")
@@ -1173,15 +1189,19 @@ do
     local wAct = assert(FindWidgetById("buildAction"), "找不到 buildAction 控件")
     local wTop = assert(FindWidgetById("buildTopBar"), "找不到 buildTopBar 控件")
     RenderAll("建造模式初始化命中区", true)
+    wTop.props.onClick(wTop, assert(FindHitCenter(wTop, "finish", 1), "未找到开门营业命中区"))
+    assert(not Hud.IsBuildMode(), "点击开门营业应退出建造模式")
+    assert(State.data.tutorialStep == 1 and World.phase == "open", "完成建造开业后tutorialStep未推进到1")
+    World.phase = "night"
+    assert(Hud.EnterBuildMode(), "打烊后应可进入自由DIY建造模式")
+    RenderAll("解锁后自由建造命中区", true)
     wDock.props.onClick(wDock, assert(FindHitCenter(wDock, "tab", 2), "未找到功能Tab命中区"))
     RenderAll("建造功能Tab", true)
     wDock.props.onClick(wDock, assert(FindHitCenter(wDock, "item", 1), "未找到吧台卡片命中区"))
     RenderAll("建造模式带虚影", true)
     wAct.props.onClick(wAct, assert(FindHitCenter(wAct, "cancel", 1), "未找到取消按钮命中区"))
     RenderAll("建造模式收起动作栏", true)
-    wTop.props.onClick(wTop, assert(FindHitCenter(wTop, "finish", 1), "未找到开门营业命中区"))
-    assert(not Hud.IsBuildMode(), "点击开门营业应退出建造模式")
-    assert(State.data.tutorialStep == 1 and World.phase == "open", "完成建造开业后tutorialStep未推进到1")
+    Hud.ExitBuildMode(false)
     State.data.coins = 200
     assert(Hud.OpenBox(1), "首盒开启失败")
     assert(State.data.tutorialStep == 2, "首次开盒后tutorialStep未推进到2")
@@ -1290,6 +1310,7 @@ do
     local day0 = State.data.day
     State.data.dayTime = H.Config.DAY_LENGTH
     for _ = 1, 60 * 40 do
+        if Hud.CurrentPanel() == "summary" then Hud.CloseModal() end
         updateFn("Update", ev)
         local ps = World.player.state
         if ps == "idle" or ps == "patrol" or ps == "toStock" then
@@ -1356,6 +1377,198 @@ do
     testActor.dir = "right"
     scene:DrawActor(testActor, nil, false, "char_collector")
     CheckZeroAlloc("V7四向序列帧", function() scene:Render(vg) end)
+
+    -- 11.11 V8：家具防误旋转 / 营业中锁装修 / 新手引导 1..5 / 顾客需求弹窗 / 书架扩容 4->12
+    for _, fid in ipairs({ "counter", "bar", "book_table", "cabinet", "sofa" }) do
+        local def = assert(H.Config.Find(H.Config.FURNITURE, fid))
+        assert(def.rotatable == false, fid .. " 不应再允许旋转压缩")
+    end
+
+    -- 新手引导 1 -> 5 与金币防误花保护
+    State.Load(nil)
+    World.Reset()
+    assert(Hud._OnboardStage() == 1, "全新存档应在引导 Stage 1")
+    assert(Hud.EnterBuildMode(), "setup 阶段应允许进入装修模式")
+    assert(Hud._OnboardStage() == 2, "进入装修后应在引导 Stage 2（摆收银台）")
+    Hud._ClickDockKind("tab", 2) -- 引导期内点其他分类应被拦截，防止误花开局金币
+    RenderAll("V8引导Stage2", true)
+    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(Hud._OnboardStage() == 3, "摆完收银台应推进到 Stage 3（摆书架）")
+    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    assert(Hud._OnboardStage() == 4, "摆完书架应推进到 Stage 4（摆阅读桌）")
+    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(Hud._OnboardStage() == 5, "摆齐3件应推进到 Stage 5（点开门营业）")
+    RenderAll("V8引导Stage5", true)
+    Hud.ExitBuildMode(false)
+    assert(Hud._OnboardStage() == 0 and State.data.openedOnce == true and World.phase == "open", "开门营业后引导应结束并进入营业期")
+
+    -- 营业中禁止装修；打烊(night)允许装修
+    assert(not Hud.EnterBuildMode(), "营业中(open)应禁止进入装修模式")
+    World.phase = "closing"
+    assert(not Hud.EnterBuildMode(), "送客打烊中(closing)应禁止进入装修模式")
+    World.phase = "night"
+    assert(Hud.EnterBuildMode(), "打烊(night)阶段应允许进入装修模式")
+    Hud.ExitBuildMode(false)
+    assert(World.phase == "open", "夜间装修点次日开业应自动开启次日")
+
+    -- 顾客拿书前往收银台 + 点击顾客头像/头顶需求图标弹出详情弹窗 + 借书显示归还天数
+    State.Load(nil)
+    State.data.coins = 2000
+    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    World.Reset()
+    for i = 1, H.Map.SHELF_CAP do
+        if H.Map.shelves[i] then State.FillShelf(i, 4, true) end
+    end
+    World.phase = "open"
+    local custBorrow = {
+        uid = 9991, active = true, x = 4.5, y = 18.5, c = 4, r = 18, dir = "down",
+        moving = false, anim = 0, state = "queue", intent = "borrow",
+        book = "3:3", rentDays = 3, fromCabinet = false, bubble = "rent", bubbleT = 0.2,
+        patience = 20, patienceMax = 30,
+        type = H.Config.CUSTOMER_TYPES[1],
+        pal = { h = H.Config.HAIR_COLORS[1], s = H.Config.SKIN_COLORS[1], c = H.Config.SHIRT_COLORS[1], p = H.Config.PANTS_COLORS[1] },
+    }
+    World.customers[#World.customers + 1] = custBorrow
+    World.queue[#World.queue + 1] = custBorrow
+    assert(World.FindDemandCustomerAt(custBorrow.x * 8, custBorrow.y * 8 - 4) == custBorrow, "应可点击顾客头像/身体命中")
+    assert(World.FindDemandCustomerAt(custBorrow.x * 8, custBorrow.y * 8 - 22) == custBorrow, "应可点击头顶需求图标命中")
+    assert(Hud.OpenCustomer(custBorrow))
+    RenderAll("V8顾客借书弹窗", true)
+    CheckZeroAlloc("V8顾客详情弹窗", function() modal:Render(vg) end)
+    assert(ClickModal("serve"), "应可点击办理借出按钮")
+    assert(Hud.CurrentPanel() == nil and (World.player.state == "toCashier" or World.player.state == "cashiering"), "点击办理借出应派遣店长前往收银台")
+
+    -- 书架容量升级（4 -> 6 -> 8 -> 12）与 12 本书存档往返
+    Hud.OpenShelf(1)
+    assert(State.ShelfCapacity() == 4, "初始书架容量应为4本")
+    assert(ClickModal("upshelf"), "应可在书架弹窗内直接点扩容")
+    assert(State.ShelfCapacity() == 6, "1级书架容量应升为6本")
+    assert(ClickModal("upshelf"))
+    assert(State.ShelfCapacity() == 8, "2级书架容量应升为8本")
+    assert(ClickModal("upshelf"))
+    assert(State.ShelfCapacity() == 12, "3级书架容量应升为12本")
+    for t = 1, 12 do State.InvAdd(State.MakeKey(t, 3), 1) end
+    State.FillShelf(1, 12, true)
+    assert(State.ShelfEmptyCount(1) == 0, "扩容后书架应可摆满12本书")
+    RenderAll("V8满级12本书架", true)
+    CheckZeroAlloc("V8_12本书架弹窗", function() modal:Render(vg) end)
+    Hud.CloseModal()
+    local ser = State.Serialize()
+    State.Load(ser)
+    assert(State.ShelfCapacity() == 12 and State.BooksOnShelves() >= 12, "12本书架容量与书籍应在存档往返后完整保留")
+end
+
+-- ============================================================================
+-- 13. V9 验收：公版名著分级目录 / 5本万字书导读 / 沉浸式翻页阅读器 / 满框书格与Tab重绘
+-- ============================================================================
+do
+    local function CheckZeroAlloc(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V9] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有堆分配（" .. kb .. " KB）")
+    end
+
+    Hud.ResetOverlays()
+    State.Load(nil)
+    World.Reset()
+
+    -- 13.1 116 本公版名著目录覆盖 5 类别 × 5 历史地位档，开局自带 5 本示范精讲书
+    assert(#Config.TITLES >= 110, "公版名著目录应不少于110本，实得 " .. #Config.TITLES)
+    assert(#Config.BOOK_TIERS == 5, "名著历史地位应为5档")
+    local gHas, trHas = {}, {}
+    for _, ti in ipairs(Config.TITLES) do
+        gHas[ti.genre] = (gHas[ti.genre] or 0) + 1
+        trHas[ti.tier] = (trHas[ti.tier] or 0) + 1
+        assert(type(ti.author) == "string" and ti.author ~= "", "书目缺少作者: " .. ti.id)
+        assert(type(ti.authorBio) == "string" and ti.authorBio ~= "", "书目缺少作者简介: " .. ti.id)
+    end
+    for g = 1, 5 do assert((gHas[g] or 0) >= 15, "类别 " .. g .. " 书目过少") end
+    for tr = 1, 5 do assert((trHas[tr] or 0) >= 5, "档位 " .. tr .. " 书目过少") end
+    for bid = 1, 5 do
+        local ti = Config.TITLES[bid]
+        assert(ti and ti.detailModule, "前5本示范书必须配置 detailModule: " .. bid)
+        local okM, mod = pcall(require, ti.detailModule)
+        assert(okM and type(mod) == "table" and #mod.chapters == 5, "示范书模块加载失败或不足5章: " .. bid)
+    end
+
+    -- 13.2 盲盒按档位权重开盒均返回合法 key
+    State.data.coins = 5000
+    for boxId = 1, 3 do
+        if State.BoxUnlocked(boxId) then
+            local okB, res = State.OpenBox(boxId)
+            assert(okB and #res == 3, "盲盒开盒应返回3本书")
+            for _, it in ipairs(res) do
+                assert(State.BookInfo(it.key) ~= nil, "开盒返回非法书 key: " .. tostring(it.key))
+            end
+        end
+    end
+
+    -- 13.3 书库（库存 & 图鉴）满框网格 + 翻阅本书进入阅读器（封面 -> 翻页 -> 切章 -> 关闭回退）
+    State.Load(nil)
+    World.Reset()
+    Hud.OpenBooks()
+    assert(Hud.CurrentPanel() == "books", "应打开书库面板")
+    RenderAll("V9书库库存", true)
+    CheckZeroAlloc("V9书库库存弹窗", function() modal:Render(vg) end)
+
+    assert(ClickModal("read"), "书库库存应可直接点击翻阅本书")
+    assert(Hud.CurrentPanel() == "reader", "点翻阅本书应打开阅读器")
+    local Reader = require("ui/Reader")
+    assert(Reader.State().view == "cover" and Reader.State().hasFullText == true, "前5本示范书应加载万字全文")
+    assert(Reader.State().totalPages >= 20, "万字示范书分页应 >= 20 页，实得 " .. Reader.State().totalPages)
+    RenderAll("V9阅读器封面", true)
+    CheckZeroAlloc("V9阅读器封面", function() modal:Render(vg) end)
+
+    assert(ClickModal("start"), "点翻开阅读应进入第1页")
+    assert(Reader.State().view == "page" and Reader.State().page == 1, "应处于正文第1页")
+    RenderAll("V9阅读器第1页", true)
+    assert(ClickModal("next"), "点下一页应翻至第2页")
+    assert(Reader.State().page == 2, "翻页后应处于第2页")
+    assert(ClickModal("tab", 3), "应可直接点第3章标签跳章")
+    assert(Reader.State().page == Reader.State().chapStart[3], "切章未跳到第3章首页")
+    CheckZeroAlloc("V9阅读器翻页", function() modal:Render(vg) end)
+
+    -- 关闭阅读器应无缝返回原书库面板
+    Hud.CloseModal()
+    assert(Hud.CurrentPanel() == "books", "关闭阅读器应回到书库面板")
+
+    -- 图鉴分类条 + 满框格子 + 未收藏禁用 + 收藏可阅读
+    assert(ClickModal("tab", 2), "应可切到图鉴标签页")
+    RenderAll("V9书库图鉴", true)
+    CheckZeroAlloc("V9书库图鉴", function() modal:Render(vg) end)
+    assert(ClickModal("genre", 5), "应可切换图鉴类别")
+    Hud.CloseModal()
+
+    -- 13.4 非示范书（如第10本）进入阅读器应优雅降级展示作者简介与内容提要，且零分配
+    assert(Hud.OpenReader("10:3"), "非示范书也应允许打开阅读器查看简介")
+    assert(Reader.State().hasFullText == false and Reader.State().totalPages >= 1)
+    assert(ClickModal("start"))
+    RenderAll("V9简介模式阅读器", true)
+    CheckZeroAlloc("V9简介模式阅读器", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    -- 13.5 书架支持直接点击「翻阅」进入阅读器
+    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    State.FillShelf(1, 4, true)
+    Hud.OpenShelf(1)
+    assert(ClickModal("slot", 1), "应选中书架第1格书")
+    assert(ClickModal("read"), "书架面板应支持点翻阅打开阅读器")
+    assert(Hud.CurrentPanel() == "reader", "书架点翻阅应进入阅读器")
+    Hud.CloseModal()
+    assert(Hud.CurrentPanel() == "shelf", "关闭阅读器应返回原书架弹窗")
+    Hud.CloseModal()
 end
 
 print("全部通过")

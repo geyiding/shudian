@@ -23,6 +23,9 @@ for hi in (0xA1, 0xA3):                            # 全角标点
             pass
 chars |= set("¥·…—“”‘’《》【】、，。！？：；（）")
 for path in glob.glob(os.path.join(ROOT, "scripts", "**", "*.lua"), recursive=True):
+    norm = path.replace("\\", "/")
+    if "/book_texts/" in norm:
+        continue
     chars |= set(open(path, encoding="utf-8").read())
 cmap = TTFont(SRC).getBestCmap()
 keep = sorted(c for c in chars if ord(c) in cmap)

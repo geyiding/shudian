@@ -172,7 +172,7 @@ Pix.Rect(H.vg, 0, 0, H.SW, H.SH, { 30, 22, 18, 255 })
 for q = 1, 6 do
     Pix.UiText(H.vg, 52 + (q - 1) * 50 + 12, 8, Config.QUALITIES[q].name, 11, { 244, 232, 200, 255 }, "center", COV_HDR_OPT)
 end
-for t = 1, #Config.TITLES do
+for t = 1, math.min(20, #Config.TITLES) do
     local y = 28 + (t - 1) * 37
     Pix.Text(H.vg, 8, y + 10, string.format("%02d", t), 12, { 200, 184, 154, 255 })
     for q = 1, 6 do
@@ -310,6 +310,87 @@ if World.cashier and World.cashier.active then World.cashier.say = "欢迎光临
 Camera.SetState(56, 138, 3.5)
 Step(0.1)
 Shot("39_v5_decorated_hd")
+
+-- 40~42 V8 验收：新手高亮引导 / 重构装修底栏 / 顾客借书需求弹窗 / 书架扩容至12本+正视角家具
+State.Load(nil)
+World.Reset()
+Camera.Reset()
+Step(0.2)
+Shot("40_v8_guide_stage1")
+
+Hud.EnterBuildMode()
+Hud._ClickDockKind("tab", 1)
+Hud._ClickDockKind("item", 1)
+Step(0.1)
+Shot("41_v8_build_dock_guide")
+Hud._ClickBuildKind("confirm", 1)
+assert(State.PlaceNewFurniture("shelf", 2, 15, 0))
+assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+Hud.ExitBuildMode(false)
+
+State.data.coins = 2500
+State.BuyUpgrade("shelfCap")
+State.BuyUpgrade("shelfCap")
+State.BuyUpgrade("shelfCap")
+for t = 1, 12 do State.InvAdd(State.MakeKey(t, (t % 4) + 2), 1) end
+State.FillShelf(1, 12, true)
+State.PlaceNewFurniture("book_table", 6, 19, 0)
+State.PlaceNewFurniture("sofa", 2, 17, 0)
+local cCust = {
+    uid = 8801, active = true, x = 3.5, y = 19.2, c = 3, r = 19, dir = "up",
+    moving = false, anim = 0, state = "queue", intent = "borrow",
+    book = "3:4", rentDays = 3, fromCabinet = false, bubble = "rent", bubbleT = 0.2,
+    patience = 24, patienceMax = 30,
+    type = Config.CUSTOMER_TYPES[1],
+    pal = { h = Config.HAIR_COLORS[1], s = Config.SKIN_COLORS[1], c = Config.SHIRT_COLORS[1], p = Config.PANTS_COLORS[1] },
+}
+World.customers[#World.customers + 1] = cCust
+World.queue[#World.queue + 1] = cCust
+Hud.OpenCustomer(cCust)
+Step(0.2)
+Shot("42_v8_customer_borrow")
+Hud.CloseModal()
+
+Hud.OpenShelf(1)
+Step(0.2)
+Shot("43_v8_shelf_12cap")
+Hud.CloseModal()
+
+-- 44~49 V9 验收：5本专属3D立体封面满框书库 / 重绘Tab与图鉴 / 阅读器封面与翻页 / 书架翻阅入口
+State.Load(nil)
+World.Reset()
+Hud.OpenBooks()
+Step(0.25)
+Shot("44_v9_books_inv")
+
+ClickModal("tab", 2)
+Step(0.15)
+Shot("45_v9_books_comp")
+
+ClickModal("tab", 1)
+ClickModal("cell", 1)
+ClickModal("read")
+Step(0.25)
+Shot("46_v9_reader_cover")
+
+ClickModal("start")
+Step(0.25)
+Shot("47_v9_reader_p1")
+
+ClickModal("next")
+Step(0.25)
+Shot("48_v9_reader_p2")
+
+Hud.CloseModal()
+Hud.CloseModal()
+assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+State.FillShelf(1, 4, true)
+Hud.OpenShelf(1)
+ClickModal("slot", 1)
+Step(0.2)
+Shot("49_v9_shelf_read")
+Hud.CloseModal()
 
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))

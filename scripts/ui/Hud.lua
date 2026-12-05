@@ -23,13 +23,14 @@ local Art = require("render/Art")
 local Theme = require("ui/Theme")
 local BoxFx = require("ui/BoxFx")
 local Showcase = require("ui/Showcase")
+local Reader = require("ui/Reader")
 
 local Hud = {}
 local TC = Theme.C
 local C = Pix.C
 local floor, max, min, sin, cos, pi = math.floor, math.max, math.min, math.sin, math.cos, math.pi
 
-local BOOK_MINI_OPT = { noFx = true }
+local BOOK_MINI_OPT = { noFx = true, fullBleed = true }
 local PW_MAX = 336
 
 -- 预分配样式表（严禁在 Render 内建表）
@@ -55,6 +56,19 @@ local hudT = 0
 local lvPulseT = 0
 local modal_, boxFx_, showcase_ = nil, nil, nil
 local navBarLayoutY = 0
+local GetOnboardStage
+
+local function DrawPulseHighlight(nvg, x, y, w, h, rad)
+    if not nvgStroke then return end
+    local pulse = 0.5 + 0.5 * sin(hudT * 6)
+    local a = floor(150 + 105 * pulse)
+    local exp = 2 + 2.5 * pulse
+    nvgBeginPath(nvg)
+    nvgRoundedRect(nvg, x - exp, y - exp, w + exp * 2, h + exp * 2, (rad or 8) + 2)
+    nvgStrokeWidth(nvg, 2.5)
+    nvgStrokeColor(nvg, Pix.rgba(TC.amberHi, a))
+    nvgStroke(nvg)
+end
 
 -- ---------------------------------------------------------------------------
 -- PixBox：叶子控件
@@ -110,8 +124,14 @@ local SHELF_TITLE = {}
 for i = 1, State.SHELF_COUNT do SHELF_TITLE[i] = "书架 " .. i end
 
 local UP_ICON = {
-    shelf = "ic_shelf", seat = "ic_seat", menu = "ic_juice",
+    shelf = "ic_shelf", shelfCap = "ic_shelf", seat = "ic_seat", menu = "ic_juice",
     cashier = "ic_clerk", barista = "ic_juice", stamina = "ic_speed", sign = "ic_sign",
+}
+local CUST_PORTRAIT = {
+    student   = "char_student",
+    worker    = "char_worker",
+    bookworm  = "char_worker",
+    collector = "char_collector",
 }
 local UPGRADE_TABS = { "升级", "风格", "扩建" }
 local BOOKS_TABS   = { "库存", "图鉴", "委托" }
@@ -298,6 +318,7 @@ function Hud.ShowDayBanner(report)
     local net = report.net or ((report.rev or 0) - (report.spent or 0))
     local netStr = (net >= 0) and ("盈+¥" .. net) or ("亏-¥" .. math.abs(net))
     banner.text = "第" .. report.day .. "天 · 营收¥" .. report.rev .. " · " .. netStr .. pctStr .. "（看日报）"
+    banner.nightText = "第" .. report.day .. "天打烊 · 点此看日报，或点右下「装修」"
     banner.t = Config.REPORT_BANNER_SEC or 3.0
 end
 
@@ -381,6 +402,7 @@ local function SyncPause()
     local needPause = (boxFx_ ~= nil and boxFx_:IsActive())
         or (showcase_ ~= nil and showcase_:IsActive())
         or Save.status ~= "ready"
+        or (World.phase == "night" and cur ~= nil)
     World.paused = needPause
 end
 
@@ -391,7 +413,18 @@ local function Open(spec)
     SyncPause()
 end
 
-local function Close()
+local function Close(skipReturn)
+    if not skipReturn and cur and cur.kind == "reader" then
+        local ret = Reader.PopReturnSpec()
+        if ret then
+            cur = ret
+            openAnimT = 0.20
+            SyncPause()
+            return
+        end
+    else
+        Reader.PopReturnSpec()
+    end
     cur = nil
     if modal_ then modal_:Hide() end
     SyncPause()
@@ -629,17 +662,20 @@ local function Inv()
     return invList
 end
 
-local detail = { key = nil, ver = -1, l1 = "", l2 = "", qc = TC.textDk }
+local detail = { key = nil, ver = -1, l1 = "", l2 = "", tierAuthor = "", qc = TC.textDk, tc = TC.amberDk }
 local function Detail(key)
     if key == detail.key and detail.ver == State.version then return detail end
     detail.key, detail.ver = key, State.version
     local title, q, g = State.BookInfo(key)
     if not title then
-        detail.l1, detail.l2, detail.qc = "", "", TC.textDk
+        detail.l1, detail.l2, detail.tierAuthor, detail.qc, detail.tc = "", "", "", TC.textDk, TC.amberDk
         return detail
     end
+    local tr = State.BookTier(title)
     detail.l1 = title.name .. " · " .. q.full
     detail.qc = Pix.Q[q.id]
+    detail.tierAuthor = (tr and (tr.short .. " " .. tr.name) or "经典") .. "  " .. (title.author or "佚名")
+    detail.tc = tr and tr.color or TC.amberDk
     detail.l2 = g.name .. "  售¥" .. State.BookPrice(key) .. "  借¥" .. State.RentFee(key)
     return detail
 end
@@ -656,9 +692,26 @@ end
 local function BookCell(nvg, x, y, cw, ch, key, n, selected)
     Cell(nvg, x, y, cw, ch, selected)
     if key then
-        Sprites.Book3D(nvg, key, x + floor((cw - 32) / 2), y + 6, 32, 42, BOOK_MINI_OPT)
+        local pad = 3
+        local iw, ih = max(12, cw - pad * 2), max(16, ch - pad * 2)
+        if nvgSave and nvgScissor then
+            nvgSave(nvg)
+            nvgScissor(nvg, x + pad, y + pad, iw, ih)
+        end
+        Sprites.Book3D(nvg, key, x + pad, y + pad, iw, ih, BOOK_MINI_OPT)
+        if nvgRestore and nvgResetScissor then
+            nvgResetScissor(nvg)
+            nvgRestore(nvg)
+        end
+        local _, q = State.BookInfo(key)
+        if q then
+            Pix.RectF(nvg, x + pad, y + ch - pad - 3, iw, 3, Pix.Q[q.id], 235)
+        end
         if n and n > 1 then
-            Pix.UiText(nvg, x + cw - 5, y + ch - 16, CountTxt(n), 11, TC.woodDk, "right", OPT_RB)
+            local bw = 24
+            local bx, by = x + cw - pad - bw - 1, y + ch - pad - 18
+            Pix.RectF(nvg, bx, by, bw, 14, TC.woodDk, 215)
+            Pix.UiText(nvg, bx + bw * 0.5, by + 1, CountTxt(n), 10, TC.cream, "center", OPT_CB)
         end
     end
 end
@@ -679,10 +732,13 @@ local function RefreshComp(genre)
     local col = State.data.collection
     for _, ti in ipairs(Config.TITLES) do
         if genre == 0 or ti.genre == genre then
+            local tr = State.BookTier(ti)
+            local ta = (tr and (tr.short .. " " .. tr.name) or "经典") .. "  " .. (ti.author or "佚名")
+            local tc = tr and tr.color or TC.amberDk
             for q = 1, #Config.QUALITIES do
                 local k = State.MakeKey(ti.id, q)
                 local has = col[k] == true
-                list[#list + 1] = { key = k, qc = Pix.Q[q], has = has,
+                list[#list + 1] = { key = k, qc = Pix.Q[q], tc = tc, tierAuthor = ta, has = has,
                     label = ti.name .. " · " .. Config.QUALITIES[q].full .. (has and "" or " (未获得)") }
             end
         end
@@ -692,13 +748,13 @@ local function RefreshComp(genre)
         compView.setTxt = "收集 " .. bn.collected .. "/" .. bn.totalEntries .. " · " .. bn.milestoneDesc
         local nSets = 0
         for g = 1, #Config.GENRES do if bn.genreUnlocked[g] then nSets = nSets + 1 end end
-        compView.setSub = "类别套装 " .. nSets .. "/" .. #Config.GENRES .. "（集齐单类解锁）"
+        compView.setSub = "类别套装 " .. nSets .. "/" .. #Config.GENRES .. "（每类收齐 " .. (Config.GENRE_SET_GOAL or 10) .. " 本不同名著解锁）"
     else
         local gname = Config.GENRES[genre].name
         local cnt = bn.titleCounts[genre] or 0
-        local tot = bn.titleTotal[genre] or 4
+        local goal = (bn.genreGoal and bn.genreGoal[genre]) or (bn.titleTotal[genre] or 10)
         local gb = Config.GENRE_BONUSES[genre]
-        compView.setTxt = gname .. "集齐 " .. cnt .. "/" .. tot .. (bn.genreUnlocked[genre] and " · 已激活" or " · 未解锁")
+        compView.setTxt = gname .. "名著集齐 " .. cnt .. "/" .. goal .. (bn.genreUnlocked[genre] and " · 已激活" or " · 未解锁")
         compView.setSub = gb and gb.desc or ""
     end
     return compView
@@ -726,8 +782,30 @@ local function RefreshOrders()
     return ordView
 end
 
+-- ---------------------------------------------------------------------------
+-- 沉浸式书籍阅读器面板
+-- ---------------------------------------------------------------------------
+Panels.reader = {}
+function Hud.OpenReader(key)
+    if not key or not State.BookInfo(key) then return false end
+    local ret = (cur and cur.kind ~= "reader") and cur or nil
+    if Reader.Open(key, ret) then
+        Open({ kind = "reader", closable = true })
+        return true
+    end
+    return false
+end
+
+function Panels.reader.draw(w, nvg, l)
+    Reader.Draw(w, nvg, l, modalAlpha, Frame, Btn, AddHit)
+end
+
+function Panels.reader.click(kind, i)
+    Reader.Click(kind, i)
+end
+
 Panels.books = {}
-local BOOKS_PER_PAGE = 12
+local BOOKS_PER_PAGE = 8
 
 function Hud.OpenBooks()
     Open({ kind = "books", closable = true, tab = 1, sel = 1, page = 1, genre = 0 })
@@ -739,7 +817,7 @@ end
 
 function Panels.books.draw(w, nvg, l)
     local v = RefreshView()
-    local ph = 456
+    local ph = 492
     local px, py, pw = Frame(w, nvg, l, ph, "书库与委托", true)
     SubTabs(w, nvg, px, py, pw, BOOKS_TABS, cur.tab, v.dotOrders and 3 or nil)
 
@@ -753,47 +831,54 @@ function Panels.books.draw(w, nvg, l)
             local pages = max(1, (#list + BOOKS_PER_PAGE - 1) // BOOKS_PER_PAGE)
             if cur.page > pages then cur.page = pages end
             local cw = floor((pw - 24 - 18) / 4)
-            local ch = 68
+            local ch = 96
             local gy = py + 66
             local base = (cur.page - 1) * BOOKS_PER_PAGE
             if cur.sel > #list - base then cur.sel = max(1, #list - base) end
             for k = 1, BOOKS_PER_PAGE do
                 local col, row = (k - 1) % 4, (k - 1) // 4
-                local cx, cy = px + 12 + col * (cw + 6), gy + row * (ch + 6)
+                local cx, cy = px + 12 + col * (cw + 6), gy + row * (ch + 8)
                 local it = list[base + k]
                 BookCell(nvg, cx, cy, cw, ch, it and it.key, it and it.count, it ~= nil and cur.sel == k)
                 if it then AddHit(w, "cell", k, cx, cy, cw, ch) end
             end
-            local dy = gy + 3 * (ch + 6) + 6
-            Inset(nvg, px + 12, dy, pw - 24, 62)
+            local dy = gy + 2 * (ch + 8) + 4
+            local dh = (py + ph - 66) - dy
+            Inset(nvg, px + 12, dy, pw - 24, dh)
             local sel = list[base + cur.sel]
             if sel then
                 local d = Detail(sel.key)
                 Pix.UiText(nvg, px + 22, dy + 10, d.l1, 14, d.qc, "left", OPT_LB)
-                Pix.UiText(nvg, px + 22, dy + 34, d.l2, 12, TC.textDk, "left", OPT_L)
+                Pix.UiText(nvg, px + 22, dy + 34, d.tierAuthor, 12, d.tc, "left", OPT_LB)
+                Pix.UiText(nvg, px + 22, dy + 56, d.l2, 12, TC.textDk, "left", OPT_L)
+                Pix.UiText(nvg, px + 22, dy + dh - 26, "点「翻阅本书」看作者简介与导读", 11, TC.textSub, "left", OPT_L)
             end
-            Pager(w, nvg, px + pw - 12 - 108, dy + 28, cur.page, pages)
+            Pager(w, nvg, px + pw - 12 - 108, dy + dh - 34, cur.page, pages)
             local can = v.inv > 0 and v.empty > 0
             local label = (v.empty == 0) and "书架已满" or "去上架"
-            BottomButtons(w, nvg, px, py, pw, ph, "关闭", "close", label, can and "primary" or "disabled", "ok")
+            local by = py + ph - 58
+            local bw1, bw2 = 82, 106
+            local bw3 = pw - 24 - 16 - bw1 - bw2
+            Btn(w, nvg, "close", 0, px + 12, by, bw1, 44, "关闭", "cream")
+            Btn(w, nvg, "read", 0, px + 20 + bw1, by, bw2, 44, "翻阅本书", sel and "info" or "disabled")
+            Btn(w, nvg, "ok", 0, px + 28 + bw1 + bw2, by, bw3, 44, label, can and "primary" or "disabled")
         end
     elseif cur.tab == 2 then
-        Pix.UiText(nvg, px + pw - 16, py + 62, v.collect, 12, TC.amberDk, "right", OPT_RB)
         local chipY = py + 64
-        local chipW = floor((pw - 24 - 84 - 20) / 6)
+        local chipW = floor((pw - 24 - 20) / 6)
         for idx = 1, 6 do
             local g = idx - 1
             local cx = px + 12 + (idx - 1) * (chipW + 4)
             local act = (cur.genre == g)
-            Theme.TabMark(nvg, cx, chipY, chipW, 22, GENRE_CHIPS[idx], act, modalAlpha)
-            AddHit(w, "genre", g, cx, chipY, chipW, 22)
+            Theme.TabMark(nvg, cx, chipY, chipW, 24, GENRE_CHIPS[idx], act, modalAlpha)
+            AddHit(w, "genre", g, cx, chipY, chipW, 24)
         end
         local cv = RefreshComp(cur.genre)
         local list = cv.list
         local pages = max(1, (#list + BOOKS_PER_PAGE - 1) // BOOKS_PER_PAGE)
         if cur.page > pages then cur.page = pages end
         local cw = floor((pw - 24 - 18) / 4)
-        local ch = 64
+        local ch = 92
         local gy = py + 94
         local base = (cur.page - 1) * BOOKS_PER_PAGE
         if cur.sel > #list - base then cur.sel = max(1, #list - base) end
@@ -802,42 +887,47 @@ function Panels.books.draw(w, nvg, l)
             local cx, cy = px + 12 + col * (cw + 6), gy + row * (ch + 6)
             local it = list[base + k]
             if it then
-                Cell(nvg, cx, cy, cw, ch, cur.sel == k)
                 if it.has then
-                    Sprites.Book3D(nvg, it.key, cx + floor((cw - 32) / 2), cy + 5, 32, 42, BOOK_MINI_OPT)
+                    BookCell(nvg, cx, cy, cw, ch, it.key, nil, cur.sel == k)
                 else
-                    Pix.RectF(nvg, cx + floor((cw - 30) / 2), cy + 6, 30, 40, TC.woodDk, 90)
-                    Pix.UiText(nvg, cx + cw * 0.5, cy + 18, "?", 15, TC.textSub, "center", OPT_CB)
+                    Cell(nvg, cx, cy, cw, ch, cur.sel == k)
+                    Pix.RectF(nvg, cx + 3, cy + 3, cw - 6, ch - 6, TC.woodDk, 92)
+                    Pix.Frame(nvg, cx + 3, cy + 3, cw - 6, ch - 6, TC.wood, 120, 1)
+                    Pix.UiText(nvg, cx + cw * 0.5, cy + ch * 0.5 - 12, "?", 18, TC.textSub, "center", OPT_CB)
+                    Pix.RectF(nvg, cx + 3, cy + ch - 6, cw - 6, 3, it.qc, 235)
                 end
-                Pix.RectF(nvg, cx + 6, cy + ch - 6, cw - 12, 3, it.qc)
                 AddHit(w, "cell", k, cx, cy, cw, ch)
             end
         end
-        local dy = gy + 3 * (ch + 6) + 6
-        Inset(nvg, px + 12, dy, pw - 24, 66)
+        local dy = gy + 2 * (ch + 6) + 4
+        local dh = (py + ph - 66) - dy
+        Inset(nvg, px + 12, dy, pw - 24, dh)
         local sel = list[base + cur.sel]
         if sel and cur.sel > 0 then
-            Pix.UiText(nvg, px + 22, dy + 6, sel.label, 13, sel.has and sel.qc or TC.textSub, "left", sel.has and OPT_LB or OPT_L)
+            Pix.UiText(nvg, px + 22, dy + 8, sel.label, 13, sel.has and sel.qc or TC.textSub, "left", sel.has and OPT_LB or OPT_L)
+            Pix.UiText(nvg, px + 22, dy + 28, sel.tierAuthor, 12, sel.has and sel.tc or TC.textSub, "left", OPT_L)
         end
-        Pix.UiText(nvg, px + 22, dy + 26, cv.setTxt, 12, TC.textDk, "left", OPT_L)
-        Pix.UiText(nvg, px + 22, dy + 44, cv.setSub, 11, TC.amberDk, "left", OPT_L)
-        Pager(w, nvg, px + pw - 12 - 108, dy + 32, cur.page, pages)
-        Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "关闭", "cream")
+        Pix.UiText(nvg, px + 22, dy + 50, cv.setTxt, 12, TC.textDk, "left", OPT_L)
+        Pix.UiText(nvg, px + 22, dy + 70, cv.setSub, 11, TC.amberDk, "left", OPT_L)
+        Pager(w, nvg, px + pw - 12 - 108, dy + dh - 34, cur.page, pages)
+        BottomButtons(w, nvg, px, py, pw, ph, "关闭", "close",
+            (sel and sel.has) and "翻阅本书" or "尚未收藏",
+            (sel and sel.has) and "primary" or "disabled", "read")
     else
         local ov = RefreshOrders()
         local cy = py + 66
         local cw = pw - 24
-        local ch = 90
+        local ch = 102
         for idx = 1, 3 do
-            local y = cy + (idx - 1) * (ch + 8)
+            local y = cy + (idx - 1) * (ch + 10)
             Inset(nvg, px + 12, y, cw, ch)
             local it = ov.items[idx]
             if it then
-                Pix.UiText(nvg, px + 22, y + 16, it.title, 14, TC.textDk, "left", OPT_LB)
-                Pix.UiText(nvg, px + 22, y + 46, it.sub, 12, TC.amberDk, "left", OPT_L)
-                Btn(w, nvg, "deliver", idx, px + pw - 12 - 76, y + 25, 68, 40, it.btn, it.can and "buy" or "disabled")
+                Pix.UiText(nvg, px + 22, y + 20, it.title, 14, TC.textDk, "left", OPT_LB)
+                Pix.UiText(nvg, px + 22, y + 52, it.sub, 12, TC.amberDk, "left", OPT_L)
+                Btn(w, nvg, "deliver", idx, px + pw - 12 - 76, y + 31, 68, 40, it.btn, it.can and "buy" or "disabled")
             else
-                Pix.UiText(nvg, px + pw * 0.5, y + 36, "今日此栏委托已完成 明日刷新", 13, TC.textSub, "center", OPT_C)
+                Pix.UiText(nvg, px + pw * 0.5, y + 42, "今日此栏委托已完成 明日刷新", 13, TC.textSub, "center", OPT_C)
             end
         end
         Pix.UiText(nvg, px + pw * 0.5, py + ph - 82, "委托需从库存直接交付 不会拿走书架上的书", 12, TC.textSub, "center", OPT_C)
@@ -854,7 +944,7 @@ function Panels.books.click(kind, i)
     elseif kind == "cell" then
         cur.sel = i
     elseif kind == "goshop" then
-        Close()
+        Close(true)
         Hud.OpenShop()
     elseif kind == "prev" then
         if cur.page > 1 then cur.page, cur.sel = cur.page - 1, 1 end
@@ -862,6 +952,18 @@ function Panels.books.click(kind, i)
         local total = (cur.tab == 2) and #RefreshComp(cur.genre).list or #Inv()
         local pages = max(1, (total + BOOKS_PER_PAGE - 1) // BOOKS_PER_PAGE)
         if cur.page < pages then cur.page, cur.sel = cur.page + 1, 1 end
+    elseif kind == "read" then
+        if cur.tab == 1 then
+            local it = Inv()[(cur.page - 1) * BOOKS_PER_PAGE + cur.sel]
+            if it then Hud.OpenReader(it.key) end
+        elseif cur.tab == 2 then
+            local it = RefreshComp(cur.genre).list[(cur.page - 1) * BOOKS_PER_PAGE + cur.sel]
+            if it and it.has then
+                Hud.OpenReader(it.key)
+            else
+                Hud.Toast("先开盲盒收藏这本书再翻阅")
+            end
+        end
     elseif kind == "deliver" then
         local ok, got, rep = State.DeliverOrder(i)
         if ok then
@@ -879,18 +981,19 @@ function Panels.books.click(kind, i)
         elseif v.empty == 0 then
             Hud.Toast("书架已满 升级书架")
         else
-            Close()
+            Close(true)
             World.GoStock()
         end
     end
 end
 
 -- ---------------------------------------------------------------------------
--- 书架面板
+-- 书架面板（支持 4→6→8→12 容量扩容）
 -- ---------------------------------------------------------------------------
 Panels.shelf = {}
 local SHELF_PER_PAGE = 8
-local emptyTxt = { ver = -1, i = 0, s = "" }
+local MODE_BTN_TXT = { high = "模式:高价优先", balanced = "模式:品质均衡", manual = "模式:手动整理" }
+local emptyTxt = { ver = -1, i = 0, s = "", upLbl = "", upStyle = "disabled" }
 
 function Hud.OpenShelf(i)
     State.AdvanceTutorial(2)
@@ -909,56 +1012,79 @@ end
 function Panels.shelf.draw(w, nvg, l)
     local list = Inv()
     local i = cur.shelf
-    local ph = 428
+    local cap = State.ShelfCapacity()
+    local slotRows = (cap + 3) // 4
+    local chSlot = (slotRows <= 1) and 76 or ((slotRows == 2) and 58 or 48)
+    local slotGap = (slotRows <= 1) and 6 or 4
+    local invCh = (slotRows <= 2) and 72 or 66
+    local syOffset = 54
+    local slotBlockH = slotRows * chSlot + (slotRows - 1) * slotGap
+    local ph = syOffset + slotBlockH + 30 + 2 * (invCh + 6) + 124
     local px, py, pw = Frame(w, nvg, l, ph, SHELF_TITLE[i] or "书架", true)
+
     if emptyTxt.ver ~= State.version or emptyTxt.i ~= i then
         emptyTxt.ver, emptyTxt.i = State.version, i
-        emptyTxt.s = "空位 " .. State.ShelfEmptyCount(i)
+        local emp = State.ShelfEmptyCount(i)
+        emptyTxt.s = "容量 " .. (cap - emp) .. "/" .. cap .. " · 空位 " .. emp
+        local nextCost = State.UpgradeCost("shelfCap")
+        local caps = Config.SHELF_CAPS or { 4, 6, 8, 12 }
+        local nextCap = caps[State.Level("shelfCap") + 2]
+        if nextCost and nextCap then
+            emptyTxt.upLbl = "扩容" .. nextCap .. "本 ¥" .. nextCost
+            emptyTxt.upStyle = (State.data.coins >= nextCost) and "buy" or "disabled"
+        else
+            emptyTxt.upLbl = "已满级" .. cap .. "本"
+            emptyTxt.upStyle = "disabled"
+        end
     end
-    Pix.UiText(nvg, px + pw - 16, py + 32, emptyTxt.s, 12, TC.amberDk, "right", OPT_RB)
+    Pix.UiText(nvg, px + 14, py + 31, emptyTxt.s, 12, TC.amberDk, "left", OPT_LB)
+    Btn(w, nvg, "upshelf", 0, px + pw - 122, py + 26, 110, 23, emptyTxt.upLbl, emptyTxt.upStyle)
 
     local cw = floor((pw - 24 - 18) / 4)
-    local ch = 68
-    local sy = py + 52
-    Inset(nvg, px + 8, sy - 6, pw - 16, ch + 12)
-    for s = 1, 4 do
-        local cx = px + 12 + (s - 1) * (cw + 6)
+    local sy = py + syOffset
+    Inset(nvg, px + 8, sy - 5, pw - 16, slotBlockH + 10)
+    if cur.zone == "slot" and cur.sel > cap then cur.sel = 1 end
+    for s = 1, cap do
+        local col = (s - 1) % 4
+        local row = (s - 1) // 4
+        local cx = px + 12 + col * (cw + 6)
+        local cy = sy + row * (chSlot + slotGap)
         local key = State.ShelfSlot(i, s)
         local selected = (cur.zone == "slot" and cur.sel == s) or (key == "" and cur.target == s)
-        BookCell(nvg, cx, sy, cw, ch, key ~= "" and key or nil, nil, selected)
+        BookCell(nvg, cx, cy, cw, chSlot, key ~= "" and key or nil, nil, selected)
         if key == "" then
-            Pix.UiText(nvg, cx + cw * 0.5, sy + 24, "+", 16, TC.textSub, "center", OPT_CB)
+            Pix.UiText(nvg, cx + cw * 0.5, cy + floor(chSlot * 0.5 - 8), "+", 15, TC.textSub, "center", OPT_CB)
         elseif World.IsReserved(i, s) then
-            Pix.RectF(nvg, cx + 4, sy + ch - 18, cw - 8, 16, TC.mask, 210)
-            Pix.UiText(nvg, cx + cw * 0.5, sy + ch - 17, "有人要", 11, TC.amberHi, "center", OPT_OUTLINE)
+            Pix.RectF(nvg, cx + 3, cy + chSlot - 16, cw - 6, 14, TC.mask, 210)
+            Pix.UiText(nvg, cx + cw * 0.5, cy + chSlot - 15, "有人要", 10, TC.amberHi, "center", OPT_OUTLINE)
         end
-        AddHit(w, "slot", s, cx, sy, cw, ch)
+        AddHit(w, "slot", s, cx, cy, cw, chSlot)
     end
 
-    local gy = sy + ch + 32
-    Pix.UiText(nvg, px + 14, gy - 20, "库存", 13, TC.textDk, "left", OPT_LB)
+    local gy = sy + slotBlockH + 28
+    Pix.UiText(nvg, px + 14, gy - 19, "库存", 13, TC.textDk, "left", OPT_LB)
     local mode = State.ShelfMode(i)
-    local modeTxt = "模式:" .. (Config.SHELF_MODE_NAMES[mode] or "高价")
-    Btn(w, nvg, "mode", 0, px + pw - 122, gy - 26, 110, 24, modeTxt, State.StoreLevel() >= 3 and "info" or "disabled")
+    local modeTxt = MODE_BTN_TXT[mode] or "模式:高价优先"
+    Btn(w, nvg, "mode", 0, px + pw - 122, gy - 25, 110, 24, modeTxt, State.StoreLevel() >= 3 and "info" or "disabled")
 
     local pages = max(1, (#list + SHELF_PER_PAGE - 1) // SHELF_PER_PAGE)
     if cur.page > pages then cur.page = pages end
     local base = (cur.page - 1) * SHELF_PER_PAGE
     if cur.zone == "inv" and cur.sel > #list - base then cur.sel = max(1, #list - base) end
     if #list == 0 then
-        Inset(nvg, px + 12, gy, pw - 24, 2 * (ch + 6) - 4)
-        Theme.EmptyState(nvg, px + pw * 0.5, gy + 66, "ic_books", "库存空了，去开个盲盒吧")
+        Inset(nvg, px + 12, gy, pw - 24, 2 * (invCh + 6) - 4)
+        Theme.EmptyState(nvg, px + pw * 0.5, gy + 62, "ic_books", "库存空了，去开个盲盒吧")
     else
         for k = 1, SHELF_PER_PAGE do
             local col, row = (k - 1) % 4, (k - 1) // 4
-            local cx, cy = px + 12 + col * (cw + 6), gy + row * (ch + 6)
+            local cx, cy = px + 12 + col * (cw + 6), gy + row * (invCh + 6)
             local it = list[base + k]
-            BookCell(nvg, cx, cy, cw, ch, it and it.key, it and it.count, it ~= nil and cur.zone == "inv" and cur.sel == k)
-            if it then AddHit(w, "inv", k, cx, cy, cw, ch) end
+            BookCell(nvg, cx, cy, cw, invCh, it and it.key, it and it.count, it ~= nil and cur.zone == "inv" and cur.sel == k)
+            if it then AddHit(w, "inv", k, cx, cy, cw, invCh) end
         end
     end
 
-    local dy = gy + 2 * (ch + 6) + 4
+    local dy = gy + 2 * (invCh + 6) + 4
     Inset(nvg, px + 12, dy, pw - 24, 58)
     local key, action, can = nil, "上架", false
     if cur.zone == "slot" then
@@ -984,9 +1110,11 @@ function Panels.shelf.draw(w, nvg, l)
 
     local canFill = #list > 0 and State.ShelfEmptyCount(i) > 0
     local by = py + ph - 58
-    local bw = floor((pw - 24 - 8) / 2)
-    Btn(w, nvg, "alt", 0, px + 12, by, bw, 44, "补满", canFill and "cream" or "disabled")
-    Btn(w, nvg, "ok", 0, px + 20 + bw, by, pw - 32 - bw, 44, action, can and "primary" or "disabled")
+    local bw1, bw2 = 88, 88
+    local bw3 = pw - 24 - 16 - bw1 - bw2
+    Btn(w, nvg, "alt", 0, px + 12, by, bw1, 44, "补满", canFill and "cream" or "disabled")
+    Btn(w, nvg, "read", 0, px + 20 + bw1, by, bw2, 44, "翻阅", key and "info" or "disabled")
+    Btn(w, nvg, "ok", 0, px + 28 + bw1 + bw2, by, bw3, 44, action, can and "primary" or "disabled")
     AddHit(w, "panel", 0, px, py, pw, ph)
 end
 
@@ -1006,6 +1134,29 @@ function Panels.shelf.click(kind, idx)
     elseif kind == "next" then
         local pages = max(1, (#Inv() + SHELF_PER_PAGE - 1) // SHELF_PER_PAGE)
         if cur.page < pages then cur.page, cur.zone, cur.sel = cur.page + 1, "inv", 1 end
+    elseif kind == "read" then
+        local key
+        if cur.zone == "slot" then
+            local k = State.ShelfSlot(i, cur.sel)
+            if k ~= "" then key = k end
+        else
+            local it = Inv()[(cur.page - 1) * SHELF_PER_PAGE + cur.sel]
+            if it then key = it.key end
+        end
+        if key then
+            Hud.OpenReader(key)
+        else
+            Hud.Toast("先点选一本有书的格子")
+        end
+    elseif kind == "upshelf" then
+        local ok, msg = State.BuyUpgrade("shelfCap")
+        if ok then
+            Audio.Play("order", 0.85)
+            Hud.Toast("书架扩容成功！单架容量 " .. State.ShelfCapacity() .. " 本")
+            SaveNow(false)
+        else
+            Hud.Toast(msg or "已满级")
+        end
     elseif kind == "mode" then
         local curM = State.ShelfMode(i)
         local nxt = (curM == "high") and "balanced" or ((curM == "balanced") and "manual" or "high")
@@ -1016,7 +1167,7 @@ function Panels.shelf.click(kind, idx)
             Hud.Toast(msg)
         end
     elseif kind == "alt" then
-        local n = State.FillShelf(i, State.SLOTS_PER_SHELF, true)
+        local n = State.FillShelf(i, State.ShelfCapacity(), true)
         if n > 0 then
             StockFx(i, n)
             cur.target = nil
@@ -1095,7 +1246,13 @@ local function RefreshUp(sel)
                 upView.lv[i] = on and ((lv >= #up.costs) and "值班·满级" or ("值班 " .. lv .. "/" .. #up.costs)) or "休息(自做)"
             end
         else
-            upView.lv[i] = (lv >= #up.costs) and "满级" or ("Lv" .. lv .. "/" .. #up.costs)
+            if up.id == "shelfCap" then
+                local caps = Config.SHELF_CAPS or { 4, 6, 8, 12 }
+                local curCap = caps[lv + 1] or caps[#caps]
+                upView.lv[i] = (lv >= #up.costs) and (curCap .. "本·满") or (curCap .. "本 Lv" .. lv .. "/" .. #up.costs)
+            else
+                upView.lv[i] = (lv >= #up.costs) and "满级" or ("Lv" .. lv .. "/" .. #up.costs)
+            end
         end
     end
     local up = Config.UPGRADES[sel]
@@ -1133,7 +1290,12 @@ local function RefreshUp(sel)
     else
         upView.leftLbl, upView.leftKind, upView.leftStyle = "关闭", "close", "cream"
         if cost then
-            upView.l2 = "Lv" .. lv .. " → Lv" .. (lv + 1)
+            if up.id == "shelfCap" then
+                local caps = Config.SHELF_CAPS or { 4, 6, 8, 12 }
+                upView.l2 = "当前每架 " .. (caps[lv + 1] or 4) .. " 本 → 升级后 " .. (caps[lv + 2] or 12) .. " 本"
+            else
+                upView.l2 = "Lv" .. lv .. " → Lv" .. (lv + 1)
+            end
             if State.data.coins >= cost then
                 upView.btn, upView.style = "升级 ¥" .. cost, "buy"
             else
@@ -1777,12 +1939,228 @@ function Panels.summary.draw(w, nvg, l)
     Pix.UiText(nvg, x1 + 24, y, "口碑变化", 13, TC.textDk, "left", OPT_L)
     Pix.UiText(nvg, x2, y, sumView.rep, 13, sumView.repCol, "right", OPT_RB)
 
-    Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "收下简报", "primary")
+    if World.phase == "night" then
+        BottomButtons(w, nvg, px, py, pw, ph, "夜间装修", "build", "次日开业", "primary", "nextday", "orange")
+    else
+        Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "收下简报", "primary")
+    end
     AddHit(w, "panel", 0, px, py, pw, ph)
 end
 
 function Panels.summary.click(kind)
-    if kind == "ok" or kind == "close" then Close() end
+    if kind == "build" then
+        Close()
+        Hud.EnterBuildMode()
+    elseif kind == "nextday" then
+        Close()
+        World.StartNextDay()
+    elseif kind == "ok" or kind == "close" then
+        Close()
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- 顾客需求详情弹窗（点击顾客头像或头顶需求图标弹出）
+-- ---------------------------------------------------------------------------
+Panels.customer = {}
+local custView = {
+    ver = -1, uid = 0, lastState = "", lastBook = nil, lastDrink = nil, lastCash = nil, lastBar = nil,
+    alive = false, sprite = "char_student",
+    title = "顾客需求", typeName = "学生顾客", stateStr = "正在前往收银台",
+    kind = "buy", kindBadge = "购买图书", bookHeader = "", badgeCol = TC.amberDk,
+    bookKey = nil, bookName = "", qualStr = "", qualCol = TC.textDk, blurb = "",
+    priceStr = "¥0", priceLabel = "成交价格", returnStr = "",
+    drinkId = nil, drinkName = "", drinkHeader = "", patFrac = 1,
+    btnLbl = "确认结账", btnStyle = "buy", canServe = false,
+}
+
+function Hud.OpenCustomer(cust)
+    if not cust then return false end
+    custView.ver = -1
+    Open({ kind = "customer", closable = true, uid = cust.uid })
+    return true
+end
+
+local function RefreshCustomerView()
+    local cv = custView
+    local uid = cur and cur.uid or 0
+    local found = nil
+    for _, c in ipairs(World.customers) do
+        if c.uid == uid then found = c break end
+    end
+    if not found then
+        if cv.alive or cv.uid ~= uid or cv.ver ~= State.version then
+            cv.ver, cv.uid, cv.alive = State.version, uid, false
+            cv.bookKey, cv.drinkId, cv.returnStr, cv.canServe = nil, nil, "", false
+            cv.title = "顾客详情"
+            cv.typeName = "顾客已离开"
+            cv.stateStr = "本次需求已结束"
+            cv.btnLbl = "已离开"
+            cv.btnStyle = "disabled"
+        end
+        return cv
+    end
+    cv.patFrac = (found.patienceMax and found.patienceMax > 0) and max(0, min(1, (found.patience or 0) / found.patienceMax)) or 1
+    local cashOn, barOn = State.CashierOnDuty(), State.BaristaOnDuty()
+    if cv.ver == State.version and cv.uid == found.uid and cv.lastState == found.state
+        and cv.lastBook == found.book and cv.lastDrink == found.drink
+        and cv.lastCash == cashOn and cv.lastBar == barOn then
+        return cv
+    end
+    cv.ver = State.version
+    cv.uid = found.uid
+    cv.lastState, cv.lastBook, cv.lastDrink = found.state, found.book, found.drink
+    cv.lastCash, cv.lastBar = cashOn, barOn
+    cv.bookKey, cv.drinkId, cv.returnStr, cv.canServe = nil, nil, "", false
+
+    local info = World.CustomerDemandInfo(found)
+    cv.sprite = (found.type and CUST_PORTRAIT[found.type.id]) or "char_student"
+    cv.typeName = (found.type and found.type.name or "普通") .. "顾客"
+    if not info then
+        cv.alive = false
+        cv.title = cv.typeName
+        cv.stateStr = "已处理完成"
+        cv.btnLbl = "已处理"
+        cv.btnStyle = "disabled"
+        return cv
+    end
+    cv.alive = true
+    cv.kind = info.kind
+    if info.kind == "buy" then
+        cv.title = "顾客想买书"
+        cv.kindBadge = "购买图书"
+        cv.badgeCol = TC.amberDk
+        cv.stateStr = info.waiting and "拿着书在收银台等候" or "正拿着书走向收银台"
+        cv.priceLabel = info.hasBonus and "收藏溢价" or "购买价格"
+        cv.priceStr = "¥" .. (info.price or 0)
+        cv.bookKey = info.bookKey
+        local title, q, g = State.BookInfo(info.bookKey)
+        if title then
+            cv.bookName = "《" .. title.name .. "》"
+            cv.bookHeader = cv.kindBadge .. " · " .. cv.bookName
+            cv.qualStr = (q and q.full or "") .. " · " .. (g and g.name or "")
+            cv.qualCol = (q and Pix.Q[q.id]) or TC.textDk
+            cv.blurb = title.blurb or ""
+        end
+        if cashOn then
+            cv.btnLbl = "收银员办理中"
+            cv.btnStyle = "disabled"
+        else
+            cv.canServe = true
+            cv.btnLbl = "收银结账 " .. cv.priceStr
+            cv.btnStyle = "buy"
+        end
+    elseif info.kind == "borrow" then
+        cv.title = "顾客想借书"
+        cv.kindBadge = "借阅图书"
+        cv.badgeCol = TC.blueDk
+        cv.stateStr = info.waiting and "拿着书在收银台等候" or "正拿着书走向收银台"
+        cv.priceLabel = "借阅费用"
+        cv.priceStr = "¥" .. (info.price or 0)
+        cv.returnStr = (info.rentDays or 2) .. " 天后归还（第 " .. (info.returnDay or 2) .. " 天自动入库）"
+        cv.bookKey = info.bookKey
+        local title, q, g = State.BookInfo(info.bookKey)
+        if title then
+            cv.bookName = "《" .. title.name .. "》"
+            cv.bookHeader = cv.kindBadge .. " · " .. cv.bookName
+            cv.qualStr = (q and q.full or "") .. " · " .. (g and g.name or "")
+            cv.qualCol = (q and Pix.Q[q.id]) or TC.textDk
+            cv.blurb = title.blurb or ""
+        end
+        if cashOn then
+            cv.btnLbl = "收银员登记中"
+            cv.btnStyle = "disabled"
+        else
+            cv.canServe = true
+            cv.btnLbl = "办理借出 " .. cv.priceStr
+            cv.btnStyle = "buy"
+        end
+    else
+        cv.title = "顾客点饮品"
+        cv.kindBadge = "现榨饮品"
+        cv.badgeCol = TC.greenDk
+        cv.stateStr = "在阅读座等待饮品"
+        cv.drinkId = info.drinkId
+        local dk = Config.DRINKS[info.drinkId] or Config.DRINKS[1]
+        cv.drinkName = dk and dk.name or "饮品"
+        cv.drinkHeader = cv.kindBadge .. " · " .. cv.drinkName
+        cv.priceLabel = "饮品价格"
+        cv.priceStr = "¥" .. (info.price or 0)
+        if barOn then
+            cv.btnLbl = "调饮师制作中"
+            cv.btnStyle = "disabled"
+        else
+            cv.canServe = true
+            cv.btnLbl = "去调饮 " .. cv.priceStr
+            cv.btnStyle = "buy"
+        end
+    end
+    return cv
+end
+
+function Panels.customer.draw(w, nvg, l)
+    local cv = RefreshCustomerView()
+    local isBorrow = cv.alive and cv.kind == "borrow"
+    local ph = isBorrow and 346 or 318
+    local px, py, pw = Frame(w, nvg, l, ph, cv.title, true)
+
+    -- 顶部顾客信息卡（正面头像 + 状态 + 耐心条）
+    local iy1 = py + 38
+    Inset(nvg, px + 12, iy1, pw - 24, 68)
+    Cell(nvg, px + 20, iy1 + 6, 46, 56, true)
+    if not Art.Sub(nvg, cv.sprite, 0, 0, 48, 64, px + 24, iy1 + 8, 38, 50, modalAlpha) then
+        Theme.Icon(nvg, "ic_clerk", px + 43, iy1 + 34, 28, modalAlpha)
+    end
+    Pix.UiText(nvg, px + 76, iy1 + 10, cv.typeName, 14, TC.woodDk, "left", OPT_LB)
+    Pix.UiText(nvg, px + 76, iy1 + 30, cv.stateStr, 12, TC.textSub, "left", OPT_L)
+    if cv.alive then
+        local bx, by, bw = px + 76, iy1 + 50, pw - 102
+        Pix.RectF(nvg, bx, by, bw, 7, TC.creamEdge, 220)
+        local pCol = (cv.patFrac > 0.5) and TC.green or ((cv.patFrac > 0.25) and TC.amber or TC.wine)
+        Pix.RectF(nvg, bx, by, max(4, floor(bw * cv.patFrac)), 7, pCol, 240)
+    end
+
+    -- 中部需求详情卡（书目/价格/归还天数）
+    local iy2 = iy1 + 76
+    local midH = isBorrow and 154 or 126
+    Inset(nvg, px + 12, iy2, pw - 24, midH)
+    if not cv.alive then
+        Theme.EmptyState(nvg, px + pw * 0.5, iy2 + 64, "ic_books", "可返回查看其它等候顾客")
+    elseif cv.kind == "drink" then
+        local dk = Config.DRINKS[cv.drinkId] or Config.DRINKS[1]
+        Sprites.Cup(nvg, px + 36, iy2 + 24, 3.2, dk.color, 1)
+        Pix.UiText(nvg, px + 92, iy2 + 16, cv.drinkHeader, 15, TC.woodDk, "left", OPT_LB)
+        Pix.UiText(nvg, px + 92, iy2 + 42, "现点现榨 · 送至阅读座位", 12, TC.textSub, "left", OPT_L)
+        Pix.RectF(nvg, px + 22, iy2 + 80, pw - 44, 34, COL_KEY_BG, 230)
+        Pix.UiText(nvg, px + 32, iy2 + 89, cv.priceLabel, 13, TC.textDk, "left", OPT_LB)
+        Pix.UiText(nvg, px + pw - 32, iy2 + 87, cv.priceStr, 16, TC.textMoney, "right", OPT_RB)
+    else
+        Sprites.Book3D(nvg, cv.bookKey, px + 24, iy2 + 14, 44, 58, BOOK_MINI_OPT)
+        Pix.UiText(nvg, px + 78, iy2 + 12, cv.bookHeader, 14, TC.woodDk, "left", OPT_LB)
+        Pix.UiText(nvg, px + 78, iy2 + 34, cv.qualStr, 12, cv.qualCol, "left", OPT_LB)
+        Pix.UiText(nvg, px + 78, iy2 + 54, cv.blurb, 10, TC.textSub, "left", OPT_L)
+        local prY = iy2 + 80
+        Pix.RectF(nvg, px + 22, prY, pw - 44, 32, COL_KEY_BG, 230)
+        Pix.UiText(nvg, px + 32, prY + 8, cv.priceLabel, 13, TC.textDk, "left", OPT_LB)
+        Pix.UiText(nvg, px + pw - 32, prY + 6, cv.priceStr, 16, TC.textMoney, "right", OPT_RB)
+        if isBorrow then
+            local rtY = prY + 38
+            Pix.RectF(nvg, px + 22, rtY, pw - 44, 28, COL_NET_POS, 230)
+            Pix.UiText(nvg, px + 32, rtY + 6, "归还约定", 12, TC.blueDk, "left", OPT_LB)
+            Pix.UiText(nvg, px + pw - 32, rtY + 6, cv.returnStr, 12, TC.woodDk, "right", OPT_LB)
+        end
+    end
+
+    BottomButtons(w, nvg, px, py, pw, ph, "稍后再说", "close", cv.btnLbl, cv.btnStyle, "serve")
+    AddHit(w, "panel", 0, px, py, pw, ph)
+end
+
+function Panels.customer.click(kind)
+    if kind == "serve" then
+        local uid = cur and cur.uid
+        Close()
+        if uid then World.ServeCustomer(uid) end
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1907,7 +2285,7 @@ local TUT_TEXTS = {
 }
 
 local function DrawHint(w, nvg, l)
-    if cur or World.buildMode or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) or World.phase == "closed" then return end
+    if cur or World.buildMode or GetOnboardStage() > 0 or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) or World.phase == "closed" then return end
     local tutStep = State.data and (State.data.tutorialStep or 0) or 3
     local text
     if not State.IsShopReady() then
@@ -1969,8 +2347,15 @@ local function DrawToast(w, nvg, l)
 end
 
 local function DrawDayBanner(w, nvg, l)
-    if banner.t <= 0 or not banner.report then return end
-    local tw = min(l.w - 24, Pix.TextWidth(banner.text, 13, true, true) + 32)
+    if cur or World.buildMode then return end
+    local text = nil
+    if World.phase == "night" then
+        text = banner.nightText or "夜晚打烊 · 点此看日报，或点右下「装修」"
+    elseif banner.t > 0 and banner.report then
+        text = banner.text
+    end
+    if not text then return end
+    local tw = min(l.w - 24, Pix.TextWidth(text, 13, true, true) + 32)
     local x = l.x + (l.w - tw) * 0.5
     if nvgRoundedRect then
         nvgBeginPath(nvg); nvgRoundedRect(nvg, x, l.y, tw, 26, 13)
@@ -1982,11 +2367,14 @@ local function DrawDayBanner(w, nvg, l)
     else
         Pix.RectF(nvg, x, l.y, tw, 26, TC.wine, 240)
     end
-    Pix.UiText(nvg, x + tw * 0.5, l.y + 5, banner.text, 13, TC.amberHi, "center", OPT_OUTLINE)
+    Pix.UiText(nvg, x + tw * 0.5, l.y + 5, text, 13, TC.amberHi, "center", OPT_OUTLINE)
 end
 
 local function OnBannerTap()
-    if banner.t > 0 and banner.report then
+    if World.phase == "night" and not World.buildMode and not cur then
+        banner.t = 0
+        Hud.OpenSummary(banner.report or World.lastReport)
+    elseif banner.t > 0 and banner.report then
         banner.t = 0
         Hud.OpenSummary(banner.report)
     end
@@ -2228,15 +2616,20 @@ end
 
 function Hud.EnterBuildMode()
     if cur then Close() end
-    if (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return end
+    if (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return false end
+    if not World.EnterBuildMode() then return false end
     buildUi.active = true
     buildUi.selectedUid = nil
     buildUi.placingType = nil
     buildUi.isMoving = false
+    if GetOnboardStage() >= 2 then
+        buildUi.tab = 1
+        buildUi.page = 1
+    end
     buildUi.ver = -1
-    World.EnterBuildMode()
     SyncBuildVisibility()
     SyncBuildToScene()
+    return true
 end
 
 function Hud.ExitBuildMode(force)
@@ -2245,6 +2638,7 @@ function Hud.ExitBuildMode(force)
         Hud.Toast("请先摆好 收银台·书架·阅读桌 才能营业")
         return
     end
+    local wasNight = (World.phase == "night")
     buildUi.active = false
     buildUi.selectedUid = nil
     buildUi.placingType = nil
@@ -2253,6 +2647,9 @@ function Hud.ExitBuildMode(force)
     if State.IsShopReady() then
         State.AdvanceTutorial(0)
         SaveNow(false)
+    end
+    if not force and wasNight then
+        World.StartNextDay()
     end
     SyncBuildVisibility()
     SyncBuildToScene()
@@ -2321,6 +2718,67 @@ local function StartPlaceFurniture(f)
     SyncBuildVisibility()
     SyncBuildToScene()
     return true
+end
+
+GetOnboardStage = function()
+    local d = State.data
+    if not d or d.openedOnce then return 0 end
+    if not buildUi.active then return 1 end
+    if State.CountPlaced("counter") < 1 then return 2 end
+    if (State.CountPlaced("shelf") + State.CountPlaced("book_table")) < 1 then return 3 end
+    if State.CountPlaced("read_table") < 1 then return 4 end
+    return 5
+end
+
+local ONBOARD_STEP_TAG = { "新手引导 1/5", "新手引导 2/5", "新手引导 3/5", "新手引导 4/5", "新手引导 5/5" }
+local function OnboardGuideInfo()
+    local st = GetOnboardStage()
+    if st <= 0 then return 0, nil, nil, nil, nil end
+    if st == 1 then
+        return 1, nil, ONBOARD_STEP_TAG[1], "欢迎开张！点右下「装修」", "先建好必备 3 件家具吧～"
+    elseif st == 2 then
+        if buildUi.placingType == "counter" then
+            return 2, "counter", ONBOARD_STEP_TAG[2], "拖动调位置，点「确认摆放」", "先把收银台放置好！"
+        end
+        return 2, "counter", ONBOARD_STEP_TAG[2], "点底部高亮「收银台」(¥40)", "顾客结账借书都需要它"
+    elseif st == 3 then
+        if buildUi.placingType == "shelf" then
+            return 3, "shelf", ONBOARD_STEP_TAG[3], "选好位置点「确认摆放」", "放好书架后会自动上架初始书"
+        end
+        return 3, "shelf", ONBOARD_STEP_TAG[3], "点底部高亮「橡木书架」(¥30)", "用来陈列和出售各类图书"
+    elseif st == 4 then
+        if buildUi.placingType == "read_table" then
+            return 4, "read_table", ONBOARD_STEP_TAG[4], "点「确认摆放」放好阅读桌", "必备设施就全部备齐啦！"
+        end
+        return 4, "read_table", ONBOARD_STEP_TAG[4], "点底部高亮「阅读桌椅」(¥35)", "供读者坐下看书与享用饮品"
+    else
+        return 5, nil, ONBOARD_STEP_TAG[5], "必备已齐！点右上「开门营业」", "开业后打烊期即可自由 DIY！"
+    end
+end
+
+local function DrawGuideBox(w, nvg, l)
+    local st, _, tag, l1, l2 = OnboardGuideInfo()
+    if st <= 0 or cur or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return end
+    local gh = 54
+    local gx = l.x + 10
+    local gw = l.w - 20
+    local gy = (st == 1) and (l.y + l.h - 108) or (l.y + 66)
+    Theme.Panel(nvg, gx, gy, gw, gh, 0.96)
+    Cell(nvg, gx + 8, gy + 6, 36, 42, true)
+    if not Art.Sub(nvg, "char_manager", 0, 0, 48, 64, gx + 11, gy + 7, 30, 40, 1) then
+        Theme.Icon(nvg, "ic_clerk", gx + 26, gy + 27, 22)
+    end
+    local tx = gx + 52
+    local twBadge = 74
+    if nvgRoundedRect then
+        nvgBeginPath(nvg); nvgRoundedRect(nvg, tx, gy + 7, twBadge, 16, 6)
+        nvgFillColor(nvg, Pix.rgba(TC.amber, 235)); nvgFill(nvg)
+    else
+        Pix.RectF(nvg, tx, gy + 7, twBadge, 16, TC.amber, 235)
+    end
+    Pix.UiText(nvg, tx + twBadge * 0.5, gy + 8, tag, 10, TC.woodDk, "center", OPT_CB)
+    Pix.UiText(nvg, tx + twBadge + 6, gy + 8, l1, 12, TC.wine, "left", OPT_LB)
+    Pix.UiText(nvg, tx, gy + 29, l2, 12, TC.textDk, "left", OPT_L)
 end
 
 local function HandleBuildActionHit(kind, i)
@@ -2397,6 +2855,10 @@ local function HandleBuildActionHit(kind, i)
             end
         end
     elseif kind == "store" then
+        if GetOnboardStage() > 0 then
+            Hud.Toast("请先完成开店引导再收回家具")
+            return
+        end
         if not buildUi.selectedUid then return end
         local ok, ret = State.StoreFurniture(buildUi.selectedUid)
         if ok then
@@ -2421,7 +2883,12 @@ local function HandleBuildActionHit(kind, i)
 end
 
 local function HandleBuildDockHit(kind, i)
+    local st, targetId = OnboardGuideInfo()
     if kind == "tab" then
+        if st >= 2 and i ~= 1 then
+            Hud.Toast("先完成开店引导，开业后解锁全部DIY分类")
+            return
+        end
         buildUi.tab = i
         buildUi.page = 1
         buildUi.ver = -1
@@ -2440,22 +2907,33 @@ local function HandleBuildDockHit(kind, i)
     elseif kind == "item" then
         local b = RefreshBuildUi()
         local f = b.list[i]
-        if f then StartPlaceFurniture(f) end
+        if f then
+            if st >= 2 and st <= 4 and targetId and f.id ~= targetId then
+                Hud.Toast("请按引导先摆放当前高亮家具")
+                return
+            elseif st == 5 then
+                Hud.Toast("必备设施已齐！请先点右上「开门营业」")
+                return
+            end
+            StartPlaceFurniture(f)
+        end
     end
 end
 
 local function DrawBuildFloatingBtn(w, nvg, l)
     if cur or World.buildMode or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return end
+    local locked = (World.phase == "open" or World.phase == "closing")
+    if locked then
+        Theme.Button(nvg, l.x, l.y, l.w, l.h, "cream", nil, true, false)
+        Sprites.Icon(nvg, "lock", l.x + 8, l.y + 10, 1.15)
+        Pix.UiText(nvg, l.x + 25, l.y + 9, "打烊装修", 11, TC.textSub, "left", OPT_LB)
+        return
+    end
     local needSetup = not State.IsShopReady()
     local style = needSetup and "buy" or "orange"
-    local sc = (needSetup and (sin(hudT * 5) > 0))
     Theme.Button(nvg, l.x, l.y, l.w, l.h, style, nil, false, w.pressed)
-    if sc and nvgStroke then
-        nvgBeginPath(nvg)
-        nvgRoundedRect(nvg, l.x - 2, l.y - 2, l.w + 4, l.h + 4, 10)
-        nvgStrokeColor(nvg, Pix.rgba(TC.amberHi, 220))
-        nvgStrokeWidth(nvg, 2)
-        nvgStroke(nvg)
+    if needSetup or World.phase == "night" then
+        DrawPulseHighlight(nvg, l.x, l.y, l.w, l.h, 8)
     end
     Theme.Icon(nvg, "ic_upgrade", l.x + 17, l.y + 17, 18)
     Pix.UiText(nvg, l.x + 30, l.y + 9, "装修", 13, TC.textLt, "left", OPT_OUTLINE)
@@ -2472,10 +2950,24 @@ local function DrawBuildTopBar(w, nvg, l)
         Pix.UiText(nvg, l.x + 14, l.y + 12, "需摆齐开店必备 3 件：", 12, TC.wine, "left", OPT_LB)
         Pix.UiText(nvg, l.x + 14, l.y + 31, b.setupLine or b.readyStr, 11, TC.textDk, "left", OPT_L)
     end
-    local btnLabel = (World.phase == "setup" or not State.data.openedOnce) and "开门营业" or "完成装修"
+    local btnLabel = (World.phase == "night") and "次日开业"
+        or ((World.phase == "setup" or not State.data.openedOnce) and "开门营业" or "完成装修")
     local bx, by, bw, bh = l.x + l.w - 96, l.y + 11, 84, 34
     Theme.Button(nvg, bx, by, bw, bh, ready and "green" or "disabled", btnLabel, false, w.down and In(w.downX, w.downY, bx, by, bw, bh))
+    if GetOnboardStage() == 5 and ready then
+        DrawPulseHighlight(nvg, bx, by, bw, bh, 8)
+    end
     AddHit(w, "finish", 1, bx, by, bw, bh)
+end
+
+local function SelectedFurnType(b)
+    if b.placingType then return b.placingType end
+    if b.selectedUid then
+        for _, it in ipairs(State.data.layout or {}) do
+            if it.uid == b.selectedUid then return it.type end
+        end
+    end
+    return nil
 end
 
 local function DrawBuildActions(w, nvg, l)
@@ -2483,47 +2975,79 @@ local function DrawBuildActions(w, nvg, l)
     Theme.Panel(nvg, l.x, l.y, l.w, l.h, 0.95)
     local x = l.x + 10
     Pix.UiText(nvg, x, l.y + 11, b.selName, 12, TC.textDk, "left", OPT_LB)
+    local st, targetId = OnboardGuideInfo()
+    local selType = SelectedFurnType(b)
+    local selDef = selType and Config.Find(Config.FURNITURE, selType)
     x = l.x + l.w - 6
-    local function PutBtn(kind, txt, style, bw)
+    local function PutBtn(kind, txt, style, bw, highlight)
         x = x - bw - 4
         local by = l.y + 5
         Theme.Button(nvg, x, by, bw, 28, style, txt, false, w.down and In(w.downX, w.downY, x, by, bw, 28))
+        if highlight then DrawPulseHighlight(nvg, x, by, bw, 28, 7) end
         AddHit(w, kind, 1, x, by, bw, 28)
     end
-    PutBtn("cancel", "取消", "cream", 48)
-    if b.selectedUid and not b.placingType then
-        PutBtn("store", "收回", "orange", 48)
+    PutBtn("cancel", "取消", "cream", 48, false)
+    if b.selectedUid and not b.placingType and st == 0 then
+        PutBtn("store", "收回", "orange", 48, false)
     end
-    PutBtn("rotate", "旋转", "blue", 48)
+    if selDef and selDef.rotatable then
+        PutBtn("rotate", "旋转", "blue", 48, false)
+    end
     if b.placingType then
-        PutBtn("confirm", b.ghostValid and "确认摆放" or "不可放", b.ghostValid and "green" or "disabled", 72)
+        local hi = (st >= 2 and st <= 4 and b.placingType == targetId and b.ghostValid)
+        PutBtn("confirm", b.ghostValid and "确认摆放" or "不可放", b.ghostValid and "green" or "disabled", 72, hi)
     else
-        PutBtn("move", "移动", "primary", 48)
+        PutBtn("move", "移动", "primary", 48, false)
     end
+end
+
+local function DrawBuildTabPill(nvg, x, y, w, h, label, active, locked)
+    if nvgRoundedRect then
+        nvgBeginPath(nvg); nvgRoundedRect(nvg, x, y, w, h, 8)
+        if active and nvgLinearGradient then
+            nvgFillPaint(nvg, nvgLinearGradient(nvg, x, y, x, y + h, Pix.rgba(TC.amberHi, 255), Pix.rgba(TC.amber, 255)))
+        else
+            nvgFillColor(nvg, Pix.rgba(active and TC.amber or TC.wood, locked and 125 or (active and 255 or 210)))
+        end
+        nvgFill(nvg)
+        if nvgStroke then
+            nvgBeginPath(nvg); nvgRoundedRect(nvg, x, y, w, h, 8)
+            nvgStrokeWidth(nvg, active and 1.8 or 1.2)
+            nvgStrokeColor(nvg, Pix.rgba(active and TC.woodDk or TC.creamEdge, locked and 120 or 235))
+            nvgStroke(nvg)
+        end
+    else
+        Pix.RectF(nvg, x, y, w, h, active and TC.amber or TC.wood, locked and 125 or 235)
+    end
+    local fs = active and 14 or 13
+    local ty = y + floor((h - fs) * 0.5) - 1
+    Pix.UiText(nvg, x + w * 0.5, ty, label, fs, active and TC.textDk or TC.cream, "center",
+        active and OPT_CB or (locked and OPT_DIM or OPT_C))
 end
 
 local function DrawBuildDock(w, nvg, l)
     local b = RefreshBuildUi()
+    local st, targetId = OnboardGuideInfo()
     Theme.NavBar(nvg, l.x, l.y, l.w, l.h)
-    local tabY = l.y + 12
-    local pagerW = 86
-    local tabAvail = l.w - 16 - pagerW
-    local tw = floor((tabAvail - 12) / 4)
+    local tabY = l.y + 10
+    local tw, tabH, tGap = 54, 26, 4
     for i = 1, 4 do
-        local tx = l.x + 8 + (i - 1) * (tw + 4)
-        Theme.TabMark(nvg, tx, tabY, tw, 24, BUILD_TABS[i], b.tab == i, 1)
-        AddHit(w, "tab", i, tx, tabY, tw, 24)
+        local tx = l.x + 8 + (i - 1) * (tw + tGap)
+        local locked = (st >= 2 and i ~= 1)
+        DrawBuildTabPill(nvg, tx, tabY, tw, tabH, BUILD_TABS[i], b.tab == i, locked)
+        AddHit(w, "tab", i, tx, tabY, tw, tabH)
     end
-    local px0 = l.x + l.w - pagerW - 4
-    Theme.Button(nvg, px0, tabY, 24, 24, "cream", "<", false, false)
-    AddHit(w, "prev", 1, px0, tabY, 24, 24)
-    Pix.UiText(nvg, px0 + 42, tabY + 5, b.pageStr, 11, TC.cream, "center", OPT_CB)
-    Theme.Button(nvg, px0 + 60, tabY, 24, 24, "cream", ">", false, false)
-    AddHit(w, "next", 1, px0 + 60, tabY, 24, 24)
+    local pagerW = 84
+    local px0 = l.x + l.w - pagerW - 6
+    Theme.Button(nvg, px0, tabY + 1, 24, 24, "cream", "<", false, false)
+    AddHit(w, "prev", 1, px0, tabY + 1, 24, 24)
+    Pix.UiText(nvg, px0 + 42, tabY + 6, b.pageStr, 12, TC.cream, "center", OPT_CB)
+    Theme.Button(nvg, px0 + 60, tabY + 1, 24, 24, "cream", ">", false, false)
+    AddHit(w, "next", 1, px0 + 60, tabY + 1, 24, 24)
 
-    local gy = l.y + 40
+    local gy = l.y + 42
     local cw = floor((l.w - 16 - 18) / 4)
-    local ch = l.h - 54
+    local ch = l.h - 50
     local base = (b.page - 1) * DOCK_PER_PAGE
     if #b.list == 0 then
         Pix.UiText(nvg, l.x + l.w * 0.5, gy + ch * 0.4, "仓库暂无收回的家具", 13, TC.cream, "center", OPT_C)
@@ -2535,16 +3059,30 @@ local function DrawBuildDock(w, nvg, l)
         if f then
             local cx = l.x + 8 + (k - 1) * (cw + 6)
             local sel = (b.placingType == f.id)
-            Cell(nvg, cx, gy, cw, ch, sel)
-            local imgSz = min(cw - 16, ch - 32)
-            local drawn = Art.Draw(nvg, f.sprite, cx + floor((cw - imgSz) * 0.5), gy + 4, imgSz, imgSz)
+            local isGuideTarget = (st >= 2 and st <= 4 and f.id == targetId)
+            local dimmed = (st >= 2 and (not isGuideTarget))
+            Cell(nvg, cx, gy, cw, ch, sel or isGuideTarget)
+            local boxW, boxH = cw - 14, ch - 42
+            local meta = Art.Meta(f.sprite)
+            local sw, sh = meta and meta.w or 1, meta and meta.h or 1
+            local scale = min(boxW / sw, boxH / sh)
+            local dw, dh = max(8, floor(sw * scale)), max(8, floor(sh * scale))
+            local dx = cx + floor((cw - dw) * 0.5)
+            local dy = gy + 4 + floor((boxH - dh) * 0.5)
+            local drawn = Art.Draw(nvg, f.sprite, dx, dy, dw, dh, dimmed and 0.45 or 1)
             if not drawn then
-                Theme.Icon(nvg, "ic_shelf", cx + cw * 0.5, gy + imgSz * 0.5 + 4, 24)
+                Theme.Icon(nvg, "ic_shelf", cx + cw * 0.5, gy + boxH * 0.5 + 4, 24)
             end
-            Pix.UiText(nvg, cx + cw * 0.5, gy + ch - 28, f.name, 11, TC.textDk, "center", OPT_CARD_NM)
-            local afford, costVal = State.CanBuyFurniture(f.id)
-            local col = (State.BagCount(f.id) > 0 or afford) and TC.greenDk or TC.wine
-            Pix.UiText(nvg, cx + cw * 0.5, gy + ch - 15, b.costStr[idx] or "", 11, col, "center", OPT_CB)
+            Pix.UiText(nvg, cx + cw * 0.5, gy + ch - 34, f.name, 12, TC.textDk, "center", OPT_CARD_NM)
+            local afford = State.CanBuyFurniture(f.id)
+            local canFree = (State.BagCount(f.id) > 0 or afford)
+            Pix.RectF(nvg, cx + 6, gy + ch - 19, cw - 12, 16, canFree and COL_NET_POS or COL_NET_NEG, dimmed and 140 or 230)
+            Pix.UiText(nvg, cx + cw * 0.5, gy + ch - 18, b.costStr[idx] or "", 12, canFree and TC.greenDk or TC.wine, "center", OPT_CB)
+            if isGuideTarget and not b.placingType then
+                DrawPulseHighlight(nvg, cx, gy, cw, ch, 8)
+            elseif dimmed then
+                Pix.RectF(nvg, cx + 1, gy + 1, cw - 2, ch - 2, COL_LOCK_OV, 75)
+            end
             AddHit(w, "item", idx, cx, gy, cw, ch)
         end
     end
@@ -2552,12 +3090,18 @@ end
 
 Hud._ClickBuildKind = HandleBuildActionHit
 Hud._ClickDockKind = HandleBuildDockHit
+Hud._OnboardStage = function() return GetOnboardStage() end
+Hud._ClickBanner = OnBannerTap
 
 -- ---------------------------------------------------------------------------
 -- 构建（只调用一次）
 -- ---------------------------------------------------------------------------
-local function NavTap(openFn)
+local function NavTap(openFn, allowGuide)
     return function()
+        if not allowGuide and GetOnboardStage() == 1 then
+            Hud.Toast("请先点右下「装修」完成开店引导")
+            return
+        end
         Audio.Play("click", 0.65)
         openFn()
     end
@@ -2590,8 +3134,8 @@ function Hud.Build(sceneView)
     boxFx_:Hide()
 
     btnBuild_ = Box {
-        id = "btnBuild", position = "absolute", right = 8, bottom = 12, width = 76, height = 34,
-        pointerEvents = "auto", draw = DrawBuildFloatingBtn, onClick = NavTap(Hud.EnterBuildMode),
+        id = "btnBuild", position = "absolute", right = 8, bottom = 12, width = 82, height = 34,
+        pointerEvents = "auto", draw = DrawBuildFloatingBtn, onClick = NavTap(Hud.EnterBuildMode, true),
     }
 
     buildTopBar_ = HitCanvas {
@@ -2619,12 +3163,12 @@ function Hud.Build(sceneView)
             Box { id = "navUpgrade", flexGrow = 1, flexBasis = 0, height = 58, draw = NavButton(2, "ic_upgrade", "升级", "upgrade",  BadgeUp),     onClick = NavTap(Hud.OpenUpgrade) },
             Box { id = "navShop",    width = 68,   height = 66, draw = DrawCenterOpenBox, onClick = NavTap(Hud.OpenShop) },
             Box { id = "navOrders",  flexGrow = 1, flexBasis = 0, height = 58, draw = NavButton(4, "ic_orders",  "委托", "orders",   BadgeOrders), onClick = NavTap(Hud.OpenOrders) },
-            Box { id = "navMore",    flexGrow = 1, flexBasis = 0, height = 58, draw = NavButton(5, "ic_more",    "更多", "settings", BadgeMore),   onClick = NavTap(Hud.OpenSettings) },
+            Box { id = "navMore",    flexGrow = 1, flexBasis = 0, height = 58, draw = NavButton(5, "ic_more",    "更多", "settings", BadgeMore),   onClick = NavTap(Hud.OpenSettings, true) },
         },
     }
 
     buildDock_ = HitCanvas {
-        id = "buildDock", height = 136, width = "100%",
+        id = "buildDock", height = 148, width = "100%",
         pointerEvents = "auto", draw = DrawBuildDock,
         onHit = HandleBuildDockHit,
     }
@@ -2654,6 +3198,7 @@ function Hud.Build(sceneView)
                     Box { id = "hintBar",   position = "absolute", left = 0, right = 0, top = 10, height = 22, draw = DrawHint },
                     Box { id = "dayBanner", position = "absolute", left = 0, right = 0, top = 36, height = 26, draw = DrawDayBanner, onClick = OnBannerTap },
                     Box { id = "toastBar",  position = "absolute", left = 0, right = 0, top = 66, height = 28, draw = DrawToast },
+                    Box { id = "guideBox",  position = "absolute", left = 0, right = 0, top = 0,  bottom = 0,  draw = DrawGuideBox },
                     btnBuild_,
                     buildTopBar_,
                     buildAction_,
@@ -2750,6 +3295,7 @@ function Hud.Tick(dt)
 
     if boxFx_ and boxFx_:IsActive() then boxFx_:Tick(dt) end
     if showcase_ and showcase_:IsActive() then showcase_:Tick(dt) end
+    Reader.Update(dt, hudT)
     if State.pendingLevelUp then
         local lv = State.pendingLevelUp
         State.pendingLevelUp = nil
@@ -2765,7 +3311,7 @@ function Hud.IsBlocking()
 end
 
 function Hud.ResetOverlays()
-    Close()
+    Close(true)
     if buildUi.active then Hud.ExitBuildMode(true) end
     if boxFx_ and boxFx_:IsActive() then boxFx_:Close() end
     if showcase_ and showcase_:IsActive() then showcase_:Close() end

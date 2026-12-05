@@ -16,12 +16,17 @@ local C = Pix.C
 local floor, sin = math.floor, math.sin
 
 local BOX_ART = { "box_1", "box_2", "box_3", "box_3", "box_3" }
-local COVER_ART = {}
-for i = 1, #Config.TITLES do
-    COVER_ART[i] = string.format("cover_%02d", i)
-end
+local COVER_ART = {
+    [1] = "cover_01",
+    [2] = "cover_02",
+    [3] = "cover_03",
+    [4] = "cover_04",
+    [5] = "cover_05",
+}
+local FULL3D_COVERS = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true }
 Sprites.BOX_ART = BOX_ART
 Sprites.COVER_ART = COVER_ART
+Sprites.FULL3D_COVERS = FULL3D_COVERS
 
 -- 绘制上下文（减少参数传递）
 local nv, OX, OY, S = nil, 0, 0, 1
@@ -411,13 +416,27 @@ for g, genre in ipairs(Config.GENRES) do
     }
 end
 
+local OPT_COVER_TITLE = { bold = true, alpha = 238 }
+local COVER_SHORT = {}
+for _, ti in ipairs(Config.TITLES) do
+    local s = ti.name or ""
+    if utf8 and utf8.len and utf8.offset then
+        local n = utf8.len(s) or 0
+        if n > 4 then
+            local p = utf8.offset(s, 5)
+            s = p and s:sub(1, p - 1) or s
+        end
+    end
+    COVER_SHORT[ti.id] = s
+end
+
 local function DrawRawCover(nvg, key, title, x, y, w, h, t)
     local name = COVER_ART[title.id]
     if name and Art.Draw(nvg, name, x, y, w, h) then return true end
-    -- 程序画平滑动感封面（缺图 / Art.enabled=false 时依然美观且平滑）
+    -- 程序画平滑动感封面（缺图 / 非首批定制封面时展示真书名与精装纹理）
     local sp = spinePal[title.genre] or spinePal[1]
     if nvgLinearGradient and nvgFillPaint then
-        local grad = nvgLinearGradient(nvg, x, y, x, y + h, Pix.rgba(sp.hi, 255), Pix.rgba(sp.main, 255))
+        local grad = nvgLinearGradient(nvg, x, y, x, y + h, Pix.rgba(sp.hi, 255), Pix.rgba(sp.lo, 255))
         nvgBeginPath(nvg)
         nvgRect(nvg, x, y, w, h)
         nvgFillPaint(nvg, grad)
@@ -425,47 +444,61 @@ local function DrawRawCover(nvg, key, title, x, y, w, h, t)
     else
         Pix.RectF(nvg, x, y, w, h, sp.main)
     end
-    local pad = math.max(3, w * 0.14)
+    local pad = math.max(3, w * 0.13)
+    if w >= 36 and nvgStroke then
+        Pix.Frame(nvg, x + 3, y + 3, w - 6, h - 6, C.gold, 130, 1)
+    end
     if nvgRoundedRect then
         nvgBeginPath(nvg)
-        nvgRoundedRect(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.24, math.max(2, w * 0.04))
-        nvgFillColor(nvg, Pix.rgba(C.cream, 235))
+        nvgRoundedRect(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.30, math.max(2, w * 0.05))
+        nvgFillColor(nvg, Pix.rgba(C.cream, 238))
         nvgFill(nvg)
     else
-        Pix.RectF(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.24, C.cream, 235)
+        Pix.RectF(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.30, C.cream, 238)
     end
-    Pix.RectF(nvg, x + pad * 1.4, y + h * 0.20, w - pad * 2.8, math.max(1.5, h * 0.03), C.textDk, 200)
-    Pix.RectF(nvg, x + pad * 1.4, y + h * 0.28, (w - pad * 2.8) * 0.65, math.max(1.5, h * 0.03), C.dim, 180)
+    if w >= 36 then
+        local lbl = (w >= 96) and title.name or (COVER_SHORT[title.id] or title.name)
+        local fs = (w >= 96) and 13 or ((w >= 56) and 11 or 9)
+        Pix.UiText(nvg, x + w * 0.52, y + h * 0.29 - fs * 0.52, lbl, fs, C.textDk, "center", OPT_COVER_TITLE)
+    else
+        Pix.RectF(nvg, x + pad * 1.4, y + h * 0.21, w - pad * 2.8, math.max(1.5, h * 0.03), C.textDk, 200)
+        Pix.RectF(nvg, x + pad * 1.4, y + h * 0.30, (w - pad * 2.8) * 0.65, math.max(1.5, h * 0.03), C.dim, 180)
+    end
     nvgBeginPath(nvg)
-    nvgCircle(nvg, x + w * 0.5, y + h * 0.64, math.max(4, w * 0.18))
-    nvgFillColor(nvg, Pix.rgba(C.cream, 70))
+    nvgCircle(nvg, x + w * 0.52, y + h * 0.68, math.max(4, w * 0.16))
+    nvgFillColor(nvg, Pix.rgba(C.goldHi, 68))
     nvgFill(nvg)
     return false
 end
 
--- opt = { yaw = -1..1, t = 时间, glow = 0..1, noFx = bool, signProg = 0..1 }
+-- opt = { yaw = -1..1, t = 时间, glow = 0..1, noFx = bool, signProg = 0..1, fullBleed = bool }
 function Sprites.Book3D(nvg, key, x, y, w, h, opt)
     local title, quality = State.BookInfo(key)
     if not title then return end
     local q = quality.id
     local noFx = opt and opt.noFx
+    local fullBleed = opt and opt.fullBleed
     local t = (opt and opt.t) or 0
     local yaw = (opt and opt.yaw) or 0
     local glowK = (opt and opt.glow ~= nil) and opt.glow or 1
     local signProg = (opt and opt.signProg ~= nil) and opt.signProg or 1
 
+    local hasFull3dArt = FULL3D_COVERS[title.id] == true and Art.Has(COVER_ART[title.id])
     local cx, cy = x + w * 0.5, y + h * 0.5
-    local d = math.max(2, floor(w * 0.06 + 0.5))
+    local d = fullBleed and (hasFull3dArt and 0 or math.max(1, floor(w * 0.03 + 0.5)))
+        or (hasFull3dArt and math.max(1, floor(w * 0.03 + 0.5)) or math.max(2, floor(w * 0.06 + 0.5)))
     local sw = math.max(2, floor(w * 0.08 + 0.5))
 
-    -- 1. 地面投影（椭圆）
-    if nvgEllipse then
-        nvgBeginPath(nvg)
-        nvgEllipse(nvg, cx + d * 0.4, y + h + d + 2, w * 0.48, math.max(2, h * 0.045))
-        nvgFillColor(nvg, Pix.rgba(C.ink, 60))
-        nvgFill(nvg)
-    else
-        Pix.RectF(nvg, x + w * 0.08, y + h + d + 1, w * 0.88, math.max(2, h * 0.05), C.ink, 60)
+    -- 1. 地面投影（椭圆，网格满框模式省略外阴影）
+    if not fullBleed then
+        if nvgEllipse then
+            nvgBeginPath(nvg)
+            nvgEllipse(nvg, cx + d * 0.4, y + h + d + 2, w * 0.48, math.max(2, h * 0.045))
+            nvgFillColor(nvg, Pix.rgba(C.ink, 60))
+            nvgFill(nvg)
+        else
+            Pix.RectF(nvg, x + w * 0.08, y + h + d + 1, w * 0.88, math.max(2, h * 0.05), C.ink, 60)
+        end
     end
 
     -- 2. 品质光晕
@@ -495,41 +528,45 @@ function Sprites.Book3D(nvg, key, x, y, w, h, opt)
 
     -- 3. 硬壳底衬（精装及以上）与右侧/底部页边块
     local sp = spinePal[title.genre] or spinePal[1]
-    if q >= 4 then
+    if q >= 4 and d > 0 then
         local pad = (q >= 5) and 2 or 1
         Pix.RectF(nvg, x + pad, y + pad, w + d + pad, h + d + pad, (q == 6) and B3D_BURGUNDY or sp.lo)
     end
 
-    local pageCol = (q == 1 and B3D_PAGE_GRAY)
-        or (q == 4 and B3D_PAGE_Q4)
-        or (q == 5 and B3D_PAGE_GOLD)
-        or (q == 6 and B3D_PAGE_RARE)
-        or B3D_PAGE_CREAM
-    -- 右侧与底部纸页块
-    Pix.RectF(nvg, x + w, y + math.max(1, d * 0.35), d, h + math.max(1, d * 0.65), pageCol)
-    Pix.RectF(nvg, x + math.max(1, d * 0.35), y + h, w + d * 0.65, d, pageCol)
-    -- 每 2px 一道浅棕页线（仅大图与有足够厚度的书画，避免小图太密）
-    if d >= 3 then
-        local step = (w >= 80) and 3 or 2
-        local py = y + math.max(2, d * 0.5)
-        while py < y + h do
-            Pix.RectF(nvg, x + w + 0.5, py, d - 1, 1, B3D_PAGE_LINE, 95)
-            py = py + step
+    if d > 0 then
+        local pageCol = (q == 1 and B3D_PAGE_GRAY)
+            or (q == 4 and B3D_PAGE_Q4)
+            or (q == 5 and B3D_PAGE_GOLD)
+            or (q == 6 and B3D_PAGE_RARE)
+            or B3D_PAGE_CREAM
+        -- 右侧与底部纸页块
+        Pix.RectF(nvg, x + w, y + math.max(1, d * 0.35), d, h + math.max(1, d * 0.65), pageCol)
+        Pix.RectF(nvg, x + math.max(1, d * 0.35), y + h, w + d * 0.65, d, pageCol)
+        -- 每 2px 一道浅棕页线（仅大图与有足够厚度的书画，避免小图太密）
+        if d >= 3 then
+            local step = (w >= 80) and 3 or 2
+            local py = y + math.max(2, d * 0.5)
+            while py < y + h do
+                Pix.RectF(nvg, x + w + 0.5, py, d - 1, 1, B3D_PAGE_LINE, 95)
+                py = py + step
+            end
         end
     end
     Pix.Frame(nvg, x, y, w + 1, h + 1, C.ink, 170, 1)
 
     -- 4. 封面主画面
-    DrawRawCover(nvg, key, title, x, y, w, h, t)
+    local drewArt = DrawRawCover(nvg, key, title, x, y, w, h, t)
 
-    -- 5. 书脊（左边一条竖条，类别色压暗 + 精装起烫金双横线）
-    Pix.RectF(nvg, x, y, sw, h, sp.main, 235)
-    Pix.RectF(nvg, x + sw - 1, y, 1, h, C.ink, 90)
-    if q >= 4 then
-        local bh = math.max(1.5, h * 0.025)
-        local gcol = (q >= 5) and C.goldHi or C.gold
-        Pix.RectF(nvg, x, y + h * 0.14, sw, bh, gcol)
-        Pix.RectF(nvg, x, y + h * 0.84, sw, bh, gcol)
+    -- 5. 书脊（定制 3D 封面自身已含立体书脊，保留原画不被色块挡住）
+    if not (drewArt and FULL3D_COVERS[title.id]) then
+        Pix.RectF(nvg, x, y, sw, h, sp.main, 235)
+        Pix.RectF(nvg, x + sw - 1, y, 1, h, C.ink, 90)
+        if q >= 4 then
+            local bh = math.max(1.5, h * 0.025)
+            local gcol = (q >= 5) and C.goldHi or C.gold
+            Pix.RectF(nvg, x, y + h * 0.14, sw, bh, gcol)
+            Pix.RectF(nvg, x, y + h * 0.84, sw, bh, gcol)
+        end
     end
 
     -- 6. 品质材质层

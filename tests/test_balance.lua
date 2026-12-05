@@ -120,6 +120,11 @@ for _, strategy in ipairs({ "box1", "balanced" }) do
             local startDay = State.data.day
             local guard = 0
             while State.data.day == startDay and guard < 60 * 60 * 5 do
+                if H.Hud.CurrentPanel() == "summary" then
+                    H.Hud.CloseModal()
+                    World.StartNextDay()
+                    break
+                end
                 World.Update(DT)
                 guard = guard + 1
                 if guard % 6 == 0 then PlayBotStep(strategy) end

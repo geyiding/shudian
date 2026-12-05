@@ -332,16 +332,18 @@ for _, w in ipairs(widgets) do
     if p and p.id == "buildTopBar" then
         w._layout = { x = 8, y = 50, w = SW - 16, h = 56 }
     elseif p and p.id == "buildAction" then
-        w._layout = { x = 8, y = SH - 136 - 44, w = SW - 16, h = 38 }
+        w._layout = { x = 8, y = SH - 148 - 44, w = SW - 16, h = 38 }
     elseif p and p.id == "buildDock" then
-        w._layout = { x = 0, y = SH - 136, w = SW, h = 136 }
+        w._layout = { x = 0, y = SH - 148, w = SW, h = 148 }
     elseif w.Render and not w.HandleTap and not w.nHits and not w.Play and not w.PlayBook then
         if p.id == "topBg" then
             w._layout = { x = 0, y = 0, w = SW, h = 44 }
         elseif p.id == "navBg" then
             w._layout = { x = 0, y = SH - 72, w = SW, h = 72 }
         elseif p.id == "btnBuild" then
-            w._layout = { x = SW - 84, y = SH - 72 - 46, w = 76, h = 34 }
+            w._layout = { x = SW - 90, y = SH - 72 - 46, w = 82, h = 34 }
+        elseif p.id == "guideBox" then
+            w._layout = { x = 0, y = 44, w = SW, h = SH - 44 - 72 }
         elseif p.onClick and p.id == "navShop" then
             w._layout = { x = navX, y = SH - 66, w = 68, h = 66 }
             navX = navX + 68 + 4

@@ -13,7 +13,7 @@ Config.DAY_LENGTH = 180          -- 每个营业日真实秒数（3 分钟一局
 Config.OPEN_HOUR = 9
 Config.CLOSE_HOUR = 21
 Config.CLOSE_GRACE = 25          -- 打烊后最多再等多少秒让店内顾客离开
-Config.NIGHT_FADE_SEC = 4.0      -- 打烊夜晚→天亮自动过渡时长（秒）
+Config.NIGHT_FADE_SEC = 12.0     -- 打烊夜晚→天亮自动过渡时长（秒）
 Config.REPORT_BANNER_SEC = 3.0   -- 日报横幅停驻时长（秒）
 Config.DT_MAX = 0.05             -- 单帧 dt 上限，防切后台回来瞬移
 
@@ -46,33 +46,16 @@ Config.GENRES = {
     { id = 5, name = "诗歌", color = { 70, 170, 186 } },
 }
 
--- ---------------------------------------------------------------- 书目（虚构书名 ≤4 字，含一句话温暖简介）
-Config.TITLES = {
-    { id = 1,  name = "雨巷来信", genre = 1, base = 26, blurb = "油纸伞下的旧信封，藏着整座城最柔软的雨声。" },
-    { id = 2,  name = "猫的晚餐", genre = 1, base = 22, blurb = "橘猫坐在壁炉旁摇尾巴，等一杯热牛奶。" },
-    { id = 3,  name = "长夜灯塔", genre = 1, base = 30, blurb = "海雾再浓，山崖顶那盏暖灯始终为你留门。" },
-    { id = 4,  name = "红砖旧梦", genre = 1, base = 28, blurb = "藤蔓爬满红砖院墙，午后的阳光像蜂蜜一样慢。" },
-    { id = 5,  name = "勇者便当", genre = 2, base = 18, blurb = "打败魔王前，先把妈妈做的鸡蛋卷吃光。" },
-    { id = 6,  name = "喵星特工", genre = 2, base = 20, blurb = "墨镜一戴，今天也去巷口拯救被抢走的鱼干。" },
-    { id = 7,  name = "机甲少女", genre = 2, base = 24, blurb = "齿轮转动起来时，连书包都会变成飞翔的翅膀。" },
-    { id = 8,  name = "热血球场", genre = 2, base = 18, blurb = "夕阳把影子拉得很长，最后一投划出金色弧线。" },
-    { id = 9,  name = "星海漫游", genre = 3, base = 32, blurb = "翻开这一页，像坐着热气球飘过银河边缘。" },
-    { id = 10, name = "微观森林", genre = 3, base = 28, blurb = "露珠落在青苔上，蚂蚁正忙着盖一座小木屋。" },
-    { id = 11, name = "恐龙日记", genre = 3, base = 24, blurb = "亿万年前的大脚印里，还留着蕨叶的清香。" },
-    { id = 12, name = "云的秘密", genre = 3, base = 26, blurb = "积雨云和棉花糖一样蓬松，只是口袋里装着闪电。" },
-    { id = 13, name = "古城砖瓦", genre = 4, base = 34, blurb = "每一道青苔纹路，都是时光悄悄盖下的邮戳。" },
-    { id = 14, name = "丝路驼铃", genre = 4, base = 36, blurb = "漫天黄沙之外，绿洲泉水边有刚烤好的饼香。" },
-    { id = 15, name = "老街旧事", genre = 4, base = 26, blurb = "修表铺和糖炒栗子摊，挤在一条石板路尽头。" },
-    { id = 16, name = "江湖往事", genre = 4, base = 30, blurb = "一壶清茶讲完半生风雪，侠客把剑收进竹篮。" },
-    { id = 17, name = "晚风集",   genre = 5, base = 20, blurb = "傍晚吹过窗帘的风，把未说完的诗句念完。" },
-    { id = 18, name = "月光邮差", genre = 5, base = 24, blurb = "深夜骑单车的少年，往每个梦里塞一颗薄荷糖。" },
-    { id = 19, name = "海边信笺", genre = 5, base = 22, blurb = "潮汐退去时，白沙滩上留着写给夏天的短句。" },
-    { id = 20, name = "落叶诗",   genre = 5, base = 18, blurb = "风把银杏叶夹进页码，秋天就在掌心合上了。" },
-}
+-- ---------------------------------------------------------------- 书目（V9：公版世界名著总表 × 5 档历史地位）
+local Books = require("data/Books")
+Config.BOOK_TIERS = Books.TIERS
+Config.TITLES = Books.TITLES
+Config.GENRE_SET_GOAL = 10       -- 收集单类 10 本不同名著即可激活该类别套装加成
 
 Config.RENT_RATE = 0.25          -- 借阅费 = 售价 × 25%
 Config.RENT_MIN = 2
-Config.RENT_DAYS = 1             -- 借出 N 天后自动归还入库
+Config.RENT_DAYS = 2             -- 借出 N 天后自动归还入库（默认兜底）
+Config.RENT_DAYS_RANGE = { 1, 3 } -- 每位借书顾客随机借阅天数范围（1~3 天）
 Config.SEAT_FEE = 5              -- 座位阅读费
 Config.READ_BUY_CHANCE = 0.3     -- 看完后顺手买下的概率
 Config.COLLECTOR_BONUS = 0.2     -- 书虫/收藏家买高品书额外加价
@@ -94,20 +77,20 @@ Config.LEVELS = {
     { lv = 10, xp = 220000, title = "传世书殿", unlock = "满级金色徽章 · 荣耀加身" },
 }
 
--- ---------------------------------------------------------------- 盲盒（5 档，rates 为品质 1~6 权重）
+-- ---------------------------------------------------------------- 盲盒（5 档，rates 为品质 1~6 权重，tierWeights 为书目历史地位 1~5 权重）
 Config.BOXES = {
     { id = 1, name = "旧书福袋", cost = 40,  unlockLv = 1, count = 3,
-      rates = { 40, 38, 18, 4, 0, 0 },     color = { 176, 120, 72 } },
+      rates = { 40, 38, 18, 4, 0, 0 },     tierWeights = { 46, 30, 15, 7, 2 },  color = { 176, 120, 72 } },
     { id = 2, name = "新书盲盒", cost = 90,  unlockLv = 2, count = 3,
-      rates = { 5, 15, 52, 22, 5.5, 0.5 }, color = { 72, 138, 220 } },
+      rates = { 5, 15, 52, 22, 5.5, 0.5 }, tierWeights = { 24, 32, 24, 14, 6 }, color = { 72, 138, 220 } },
     { id = 3, name = "典藏盲盒", cost = 220, unlockLv = 4, count = 3,
-      rates = { 0, 0, 25, 50, 22, 3 },     color = { 150, 84, 214 },
+      rates = { 0, 0, 25, 50, 22, 3 },     tierWeights = { 10, 20, 30, 26, 14 }, color = { 150, 84, 214 },
       pity = 10, pityQ = 5, pityDesc = "10 盒必出签名" },
     { id = 4, name = "珍本秘匣", cost = 440, unlockLv = 6, count = 3,
-      rates = { 0, 0, 0, 55, 38, 7 },      color = { 232, 168, 44 },
+      rates = { 0, 0, 0, 55, 38, 7 },      tierWeights = { 4, 12, 24, 34, 26 }, color = { 232, 168, 44 },
       pity = 20, pityQ = 6, pityDesc = "20 盒必出孤本" },
     { id = 5, name = "传世宝箱", cost = 680, unlockLv = 8, count = 3,
-      rates = { 0, 0, 0, 30, 55, 15 },     color = { 220, 68, 80 },
+      rates = { 0, 0, 0, 30, 55, 15 },     tierWeights = { 0, 6, 18, 36, 40 },  color = { 220, 68, 80 },
       pity = 10, pityQ = 6, pityDesc = "10 盒必出孤本" },
 }
 
@@ -119,13 +102,16 @@ Config.DRINKS = {
     { id = 4, name = "葡萄汁", price = 22, brew = 2.8, color = { 150, 70, 190 },  fruit = { 130, 60, 170 }, fruitHi = { 200, 140, 230 }, unlock = 2 },
 }
 
+Config.SHELF_CAPS = { 4, 6, 8, 12 } -- 书架容量等级（Lv0..Lv3）
+
 -- ---------------------------------------------------------------- 升级（员工培训 + 店内设施，×1.5 价格梯度；书架与座位改为自由建造）
 Config.UPGRADES = {
-    { id = "menu",    name = "果汁",   costs = { 225, 450 },                       desc = "新果汁：西瓜 → 葡萄" },
-    { id = "cashier", name = "收银员", costs = { 180, 260, 460, 820 },             desc = "雇佣/培训收银员 · 可切回自己收银" },
-    { id = "barista", name = "调饮师", costs = { 220, 340, 580 },                  desc = "雇佣/培训调饮师 · 可切回自己调饮" },
-    { id = "stamina", name = "体力",   costs = { 120, 260, 500 },                  desc = "店长移速、补货与亲手服务加速" },
-    { id = "sign",    name = "招牌",   costs = { 225, 450, 750, 1400 },            desc = "每级客流 +15%" },
+    { id = "menu",     name = "果汁",     costs = { 225, 450 },                       desc = "新果汁：西瓜 → 葡萄" },
+    { id = "cashier",  name = "收银员",   costs = { 180, 260, 460, 820 },             desc = "雇佣/培训收银员 · 可切回自己收银" },
+    { id = "barista",  name = "调饮师",   costs = { 220, 340, 580 },                  desc = "雇佣/培训调饮师 · 可切回自己调饮" },
+    { id = "stamina",  name = "体力",     costs = { 120, 260, 500 },                  desc = "店长移速、补货与亲手服务加速" },
+    { id = "sign",     name = "招牌",     costs = { 225, 450, 750, 1400 },            desc = "每级客流 +15%" },
+    { id = "shelfCap", name = "书架扩容", costs = { 160, 380, 760 },                  desc = "所有书架/展台容量：4→6→8→12 本" },
 }
 
 -- ---------------------------------------------------------------- 自由建造家具目录
@@ -133,14 +119,14 @@ Config.UPGRADES = {
 -- layer: "floor"(占格防堵) / "rug"(铺地不占格)
 Config.FURNITURE = {
     -- 开店必需
-    { id = "counter",    name = "收银台",   category = "core",  sprite = "counter",         w = 3, h = 1, rotatable = true,  layer = "floor", baseCost = 40,  costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 4, requiredMin = 1, desc = "顾客结账借阅必备 · 站1名收银员" },
-    { id = "shelf",      name = "橡木书架", category = "core",  sprite = "shelf", spriteV = "shelf_v", w = 2, h = 1, rotatable = true, layer = "floor", baseCost = 30, costStep = 25, maxCount = 14, unlockLv = 1, decorScore = 3, requiredMin = 1, desc = "陈列 4 本图书，支持横/竖旋转摆放" },
+    { id = "counter",    name = "收银台",   category = "core",  sprite = "counter",         w = 3, h = 1, rotatable = false, layer = "floor", baseCost = 40,  costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 4, requiredMin = 1, desc = "顾客结账借阅必备 · 站1名收银员" },
+    { id = "shelf",      name = "橡木书架", category = "core",  sprite = "shelf", spriteV = "shelf_v", w = 2, h = 1, rotatable = true, layer = "floor", baseCost = 30, costStep = 25, maxCount = 14, unlockLv = 1, decorScore = 3, requiredMin = 1, desc = "基础陈列 4 本图书，可升级扩容至 12 本，支持横/竖旋转摆放" },
     { id = "read_table", name = "阅读桌椅", category = "core",  sprite = "table",           w = 2, h = 1, rotatable = true,  layer = "floor", baseCost = 35,  costStep = 25,  maxCount = 4,  unlockLv = 1, decorScore = 4, requiredMin = 1, desc = "配双人阅读座与暖光台灯 · +2 座位" },
     -- 功能拓展
-    { id = "bar",        name = "咖啡吧台", category = "func",  sprite = "bar",             w = 3, h = 1, rotatable = true,  layer = "floor", baseCost = 120, costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 8, desc = "配驻店调饮师，为阅读顾客现磨饮品" },
-    { id = "book_table", name = "展书平台", category = "func",  sprite = "book_table",      w = 2, h = 1, rotatable = true,  layer = "floor", baseCost = 85,  costStep = 35,  maxCount = 3,  unlockLv = 1, decorScore = 5, desc = "开放式平摊精选台，同样可上架 4 本书" },
-    { id = "cabinet",    name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = true,  layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "陈列精装以上稀缺书 · 售价 ×1.3" },
-    { id = "sofa",       name = "复古沙发", category = "func",  sprite = "sofa",            w = 2, h = 1, rotatable = true,  layer = "floor", baseCost = 75,  costStep = 25,  maxCount = 5,  unlockLv = 1, decorScore = 6, desc = "松软双人读书沙发 · 大幅提升氛围" },
+    { id = "bar",        name = "咖啡吧台", category = "func",  sprite = "bar",             w = 3, h = 1, rotatable = false, layer = "floor", baseCost = 120, costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 8, desc = "配驻店调饮师，为阅读顾客现磨饮品" },
+    { id = "book_table", name = "展书平台", category = "func",  sprite = "book_table",      w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 85,  costStep = 35,  maxCount = 3,  unlockLv = 1, decorScore = 5, desc = "开放式平摊精选台，随书架扩容可摆至 12 本" },
+    { id = "cabinet",    name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "陈列精装以上稀缺书 · 售价 ×1.3" },
+    { id = "sofa",       name = "复古沙发", category = "func",  sprite = "sofa",            w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 75,  costStep = 25,  maxCount = 5,  unlockLv = 1, decorScore = 6, desc = "松软双人读书沙发 · 大幅提升氛围" },
     -- 氛围装饰（地毯与绿植灯具）
     { id = "rug_red",    name = "波斯红毯", category = "decor", sprite = "rug_red",         w = 4, h = 3, rotatable = true,  layer = "rug",   baseCost = 45,  costStep = 15,  maxCount = 4,  unlockLv = 1, decorScore = 8, desc = "铺在地板与家具下方，自由划分心仪角落" },
     { id = "rug_green",  name = "墨绿阅览毯", category = "decor", sprite = "rug_green",     w = 4, h = 3, rotatable = true,  layer = "rug",   baseCost = 45,  costStep = 15,  maxCount = 4,  unlockLv = 1, decorScore = 8, desc = "清新草木绿纹理地毯 · 营造阅读氛围" },
@@ -257,9 +243,9 @@ Config.GENRE_BONUSES = {
 
 Config.COLLECT_MILESTONES = {
     { count = 30,  sell = 0.05, order = 0.05, desc = "收集30种 售/委+5%" },
-    { count = 60,  sell = 0.10, order = 0.10, desc = "收集60种 售/委+10%" },
-    { count = 90,  sell = 0.15, order = 0.15, desc = "收集90种 售/委+15%" },
-    { count = 120, sell = 0.25, order = 0.25, desc = "全图鉴 售/委+25%" },
+    { count = 80,  sell = 0.10, order = 0.10, desc = "收集80种 售/委+10%" },
+    { count = 160, sell = 0.15, order = 0.15, desc = "收集160种 售/委+15%" },
+    { count = 300, sell = 0.25, order = 0.25, desc = "收集300种 售/委+25%" },
 }
 
 Config.ORDER_MAX = 3
@@ -305,9 +291,9 @@ Config.NOTICES = {
 
 Config.REDEEM_CODES = {
     SHUYE2026 = { coins = 120, desc = "启动金币 +120" },
-    BOOKDAY   = { coins = 80,  books = { "9:4" }, desc = "金币+80 赠精装星海漫游" },
+    BOOKDAY   = { coins = 80,  books = { "9:4" }, desc = "金币+80 赠精装战争与和平" },
     JUICE666  = { coins = 100, rep = 5, desc = "金币+100 口碑+5" },
-    VIPREAD   = { coins = 150, books = { "18:4" }, desc = "金币+150 赠精装月光邮差" },
+    VIPREAD   = { coins = 150, books = { "18:4" }, desc = "金币+150 赠精装双城记" },
 }
 
 -- ---------------------------------------------------------------- 工具

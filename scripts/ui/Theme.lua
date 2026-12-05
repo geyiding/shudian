@@ -282,17 +282,19 @@ end
 function Theme.TabMark(nvg, x, y, w, h, label, active, alpha)
     alpha = alpha or 1
     local a = floor(alpha * 255 + 0.5)
+    local r = min(9, floor(h * 0.36))
+    local fs = (h <= 23) and 11 or 13
     if active then
-        if not Art.Nine(nvg, "tab_mark", x, y, w, h, alpha) then
-            RRectGrad(nvg, x, y, w, h, 8, TC.amberHi, TC.amber, a)
-            RRectStroke(nvg, x, y, w, h, 8, TC.woodDk, 1.5, a)
-        end
+        RRectGrad(nvg, x, y, w, h, r, TC.amberHi, TC.amber, a)
+        RRectFill(nvg, x + 2, y + 1, max(2, w - 4), max(2, h * 0.36), max(2, r - 2), TC.white, floor(55 * alpha))
+        RRectStroke(nvg, x, y, w, h, r, TC.woodDk, 1.5, a)
         OPT_TAB_ON.alpha = a
-        Pix.UiText(nvg, x + w * 0.5, y + h * 0.5 - 7, label, 13, TC.textDk, "center", OPT_TAB_ON)
+        Pix.UiText(nvg, x + w * 0.5, y + h * 0.5 - fs * 0.52, label, fs, TC.textDk, "center", OPT_TAB_ON)
     else
-        RRectFill(nvg, x, y + 2, w, h - 2, 8, TC.wood, floor(150 * alpha))
-        OPT_TAB_OFF.alpha = floor(220 * alpha)
-        Pix.UiText(nvg, x + w * 0.5, y + h * 0.5 - 6, label, 12, TC.textLt, "center", OPT_TAB_OFF)
+        RRectFill(nvg, x, y + 1, w, h - 2, r, TC.wood, floor(175 * alpha))
+        RRectStroke(nvg, x, y + 1, w, h - 2, r, TC.woodDk, 1.0, floor(120 * alpha))
+        OPT_TAB_OFF.alpha = floor(232 * alpha)
+        Pix.UiText(nvg, x + w * 0.5, y + h * 0.5 - fs * 0.52, label, fs, TC.cream, "center", OPT_TAB_OFF)
     end
 end
 

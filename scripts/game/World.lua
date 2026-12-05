@@ -50,13 +50,13 @@ local menuBuf = {}
 
 World.HINTS = {
     setup   = "点右下「装修」买并摆好 收银台·书架·阅读桌",
-    serve   = "有客人在等服务 · 点收银台或吧台亲自接待",
+    serve   = "点顾客头像或需求图标查看详情并服务",
     auto    = "店员自动营业中 · 点「升级」可切换自己做或招聘店员",
-    manual  = "亲力亲为营业中 · 客人结账/点饮请点收银台或吧台",
+    manual  = "亲力亲为营业中 · 点顾客头像/需求图标即可接待",
     order   = "有可交付的熟客委托",
     empty   = "书卖光了 去开盲盒补货",
-    closing = "打烊送客 · 即将自动开店",
-    night   = "夜晚休整 · 即将天亮营业",
+    closing = "打烊送客 · 打烊后可调整装修",
+    night   = "夜晚打烊 · 可点「装修」调整或「次日开业」",
 }
 
 local BUY_INTENT_SAYS    = { "想买本好书", "逛逛买本书", "挑本心仪的书" }
@@ -400,10 +400,19 @@ function World.Reset()
 end
 
 function World.EnterBuildMode()
-    if World.buildMode then return end
+    if World.buildMode then return true end
+    if World.phase ~= "setup" and World.phase ~= "night" then
+        if World.phase == "closing" then
+            Toast("正在送客打烊，稍候即可装修")
+        else
+            Toast("营业中不可装修，请打烊后再调整")
+        end
+        return false
+    end
     ClearTransientCustomers()
     World.buildMode = true
     World.hint = "setup"
+    return true
 end
 
 function World.ExitBuildMode()
@@ -518,6 +527,106 @@ function World.ServeBar()
     return true
 end
 
+local demandBuf = {}
+function World.CustomerDemandInfo(cust)
+    if not cust then return nil end
+    local d = State.data
+    local day = d and d.day or 1
+    if (cust.state == "toQueue" or cust.state == "queue") and cust.book and (cust.intent == "buy" or cust.intent == "borrow") then
+        if cust.intent == "buy" then
+            local bonus = 0.0
+            local _, quality = State.BookInfo(cust.book)
+            if (cust.type.id == "bookworm" or cust.type.id == "collector") and quality and quality.id >= Config.Q_HARD then
+                bonus = Config.COLLECTOR_BONUS
+            end
+            local price = math.floor(State.BookPrice(cust.book, cust.fromCabinet) * (1 + bonus) + 0.5)
+            demandBuf.kind = "buy"
+            demandBuf.bookKey = cust.book
+            demandBuf.price = price
+            demandBuf.hasBonus = bonus > 0
+            demandBuf.inCabinet = cust.fromCabinet == true
+            demandBuf.waiting = (cust.state == "queue")
+            demandBuf.rentDays = nil
+            demandBuf.returnDay = nil
+            demandBuf.drinkId = nil
+            return demandBuf
+        else
+            local dur = math.max(1, math.floor(cust.rentDays or Config.RENT_DAYS or 2))
+            demandBuf.kind = "borrow"
+            demandBuf.bookKey = cust.book
+            demandBuf.price = State.RentFee(cust.book)
+            demandBuf.rentDays = dur
+            demandBuf.returnDay = day + dur
+            demandBuf.waiting = (cust.state == "queue")
+            demandBuf.hasBonus = false
+            demandBuf.inCabinet = false
+            demandBuf.drinkId = nil
+            return demandBuf
+        end
+    elseif cust.state == "sit" and cust.drink and not cust.drinkServed then
+        demandBuf.kind = "drink"
+        demandBuf.drinkId = cust.drink
+        demandBuf.price = State.DrinkPrice(cust.drink)
+        demandBuf.waiting = true
+        demandBuf.bookKey = nil
+        demandBuf.hasBonus = false
+        demandBuf.inCabinet = false
+        demandBuf.rentDays = nil
+        demandBuf.returnDay = nil
+        return demandBuf
+    end
+    return nil
+end
+
+function World.FindDemandCustomerAt(wx, wy)
+    local best, bestScore = nil, -math.huge
+    for _, cust in ipairs(World.customers) do
+        local info = World.CustomerDemandInfo(cust)
+        if info then
+            local cx, cy = cust.x * 8, cust.y * 8
+            local hitBody = math.abs(wx - cx) <= 9 and wy >= cy - 15 and wy <= cy + 6
+            local hitBubble = math.abs(wx - cx) <= 10 and wy >= cy - 28 and wy <= cy - 11
+            if hitBody or hitBubble then
+                local sc = cy + (hitBubble and 2 or 0)
+                if sc > bestScore then
+                    best, bestScore = cust, sc
+                end
+            end
+        end
+    end
+    return best
+end
+
+function World.ServeCustomer(uid)
+    if World.paused or World.buildMode then return false end
+    local cust = nil
+    for _, c in ipairs(World.customers) do
+        if c.uid == uid then cust = c break end
+    end
+    if not cust then
+        Toast("顾客已经离开啦")
+        return false
+    end
+    local info = World.CustomerDemandInfo(cust)
+    if not info then
+        Toast("该顾客当前暂无待办需求")
+        return false
+    end
+    if info.kind == "buy" or info.kind == "borrow" then
+        if State.CashierOnDuty() then
+            Toast("收银员正在自动办理中")
+            return false
+        end
+        return World.ServeCounter()
+    else
+        if State.BaristaOnDuty() then
+            Toast("调饮师正在自动制作中")
+            return false
+        end
+        return World.ServeBar()
+    end
+end
+
 function World.TapServiceAt(wx, wy)
     if not State.CashierOnDuty() and #World.queue > 0 then
         for _, cust in ipairs(World.queue) do
@@ -554,9 +663,17 @@ function World.Tap(c, r)
             Toast("升级「书架」解锁")
         end
     elseif kind == "counter" then
-        World.ServeCounter()
+        if not State.CashierOnDuty() and #World.queue > 0 and World.cb.onOpenCustomer then
+            World.cb.onOpenCustomer(World.queue[1])
+        else
+            World.ServeCounter()
+        end
     elseif kind == "bar" then
-        World.ServeBar()
+        if not State.BaristaOnDuty() and #World.orders > 0 and World.cb.onOpenCustomer then
+            World.cb.onOpenCustomer(World.orders[1])
+        else
+            World.ServeBar()
+        end
     elseif kind == "cabinet" then
         if State.CabinetsUnlocked() then
             Toast("典藏展柜：收藏家高价收购稀缺书")
@@ -653,10 +770,11 @@ local function ChooseBook(cust, intent)
     end
 
     local bestI, bestS, bestScore = nil, nil, -math.huge
+    local cap = State.ShelfCapacity and State.ShelfCapacity() or State.SLOTS_PER_SHELF
     for i = 1, Map.SHELF_CAP do
         if Map.shelves[i] and State.ShelfUnlocked(i) then
             local shelf = State.data.shelves[i]
-            for s = 1, State.SLOTS_PER_SHELF do
+            for s = 1, cap do
                 local key = shelf[s]
                 if key ~= "" and not World.IsReserved(i, s) then
                     local title, quality = State.BookInfo(key)
@@ -796,6 +914,8 @@ local function Spawn()
         if intent == "buy" then
             SetSay(cust, Pick(BUY_INTENT_SAYS), 3.0, "cust")
         elseif intent == "borrow" then
+            local rng = Config.RENT_DAYS_RANGE or { 1, 3 }
+            cust.rentDays = math.random(rng[1], rng[2])
             SetSay(cust, Pick(BORROW_INTENT_SAYS), 3.0, "cust")
         else
             SetSay(cust, "想坐下看会儿书", 3.0, "cust")
@@ -896,6 +1016,10 @@ local function UpdateCustomer(cust, dt)
                 local chair = Map.seats[cust.seat].chair
                 GoTo(cust, chair[1], chair[2])
             else
+                if cust.intent == "borrow" and not cust.rentDays then
+                    local rng = Config.RENT_DAYS_RANGE or { 1, 3 }
+                    cust.rentDays = math.random(rng[1], rng[2])
+                end
                 SetBubble(cust, cust.intent == "buy" and "buy" or "rent")
                 SetSay(cust, cust.intent == "buy" and Pick(QUEUE_BUY_SAYS) or Pick(QUEUE_RENT_SAYS), 3.0, "cust")
                 World.queue[#World.queue + 1] = cust
@@ -1023,9 +1147,9 @@ local function CompleteCheckout(head, actor, isManual)
         end
         SetSay(head, Pick(THANKS_BUY_SAYS), 2.4, "cust")
     else
-        local got = State.RentBook(head.book)
+        local got, dur = State.RentBook(head.book, head.rentDays)
         World.AddFloat(fx, fy, "+" .. got, "blue")
-        SetSay(head, Pick(THANKS_RENT_SAYS), 2.4, "cust")
+        SetSay(head, (dur or 1) .. "天后归还，谢谢", 2.4, "cust")
     end
     SetSay(actor, "谢谢光临，欢迎再来！", 2.4, isManual and "player" or "staff")
     World.Emit("coin", fx, fy, head.intent == "buy" and 6 or 3)

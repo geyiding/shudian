@@ -64,6 +64,7 @@ function Start()
 
     World.Init({
         onOpenShelf = function(i) Hud.OpenShelf(i) end,
+        onOpenCustomer = function(cust) Hud.OpenCustomer(cust) end,
         onDayEnd = function(report)
             Save.SubmitDailyRevenue(State.TodayRevenue(), State.data.bestRev)
             Hud.ShowDayBanner(report)

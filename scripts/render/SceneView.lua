@@ -537,6 +537,13 @@ function SceneView:HandleTap(x, y)
     end
     local wx, wy = Camera.ToWorld(x, y)
     if World.TapTip and World.TapTip(wx, wy) then return end
+    if World.FindDemandCustomerAt then
+        local cust = World.FindDemandCustomerAt(wx, wy)
+        if cust and World.cb and World.cb.onOpenCustomer then
+            World.cb.onOpenCustomer(cust)
+            return
+        end
+    end
     if World.TapServiceAt and World.TapServiceAt(wx, wy) then return end
     local c, r = floor(wx / 8), floor(wy / 8)
     local fy = wy / 8 - r
@@ -832,37 +839,59 @@ end
 local function DrawShelfBooks(i, x0, y0, t, useArt)
     local shelf = State.data.shelves and State.data.shelves[i]
     if not shelf then return end
+    local cap = State.ShelfCapacity and State.ShelfCapacity() or 4
+    local perRow = max(2, math.ceil(cap * 0.5))
     local sm = useArt and Art.Meta("shelf")
     local slots = sm and sm.slots
     local scaleD = (sm and sm.density) or 4
-    for s = 1, 4 do
+    local bw = (perRow >= 5) and 4 or ((perRow >= 3) and 6 or 9)
+    for s = 1, cap do
         local key = shelf[s]
-        if key ~= "" then
+        if key and key ~= "" then
             local title, quality = State.BookInfo(key)
             if title then
-                local rowIdx = (s <= 2) and 1 or 2
+                local rowIdx = (s - 1) // perRow + 1
+                local colIdx = (s - 1) % perRow
                 local sl = slots and slots[rowIdx]
                 local bx, by
                 if sl then
-                    bx = x0 + sl[1] / scaleD + ((s - 1) % 2) * (sl[3] / scaleD * 0.52)
+                    if perRow <= 2 then
+                        bx = x0 + sl[1] / scaleD + colIdx * (sl[3] / scaleD * 0.52)
+                    else
+                        local span = max(4, sl[3] / scaleD - bw * 0.5)
+                        bx = x0 + sl[1] / scaleD + colIdx * (span / max(1, perRow - 1))
+                    end
                     by = y0 + sl[2] / scaleD
                 else
-                    bx = x0 + 3 + ((s - 1) % 2) * 5
-                    by = y0 + ((s <= 2) and 4 or 9)
+                    if perRow <= 2 then
+                        bx = x0 + 3 + colIdx * 5
+                    else
+                        bx = x0 + 2.5 + colIdx * (9.5 / max(1, perRow - 1))
+                    end
+                    by = y0 + ((rowIdx == 1) and 4 or 9)
                 end
-                local hx, hy = bx * 2, by * 2
+                local hx, hy = floor(bx * 2), floor(by * 2)
                 local g = Config.GENRES[title.genre].color
                 local q = quality.id
                 local qc = Pix.Q[q]
-                Hp(hx, hy, 9, 7, C.ink)
-                Hp(hx + 1, hy + 1, 4, 5, g)
-                Hp(hx + 5, hy + 1, 3, 5, C.cream)
-                Hp(hx + 1, hy + 2, 4, 2, qc)
-                if q >= 4 then
-                    Hp(hx + 1, hy + 1, 4, 1, C.gold)
+                Hp(hx, hy, bw, 7, C.ink)
+                if bw <= 4 then
+                    Hp(hx + 1, hy + 1, 2, 5, g)
+                    Hp(hx + 1, hy + 2, 2, 2, qc)
+                    if q >= 4 then Hp(hx + 1, hy + 1, 2, 1, C.gold) end
+                elseif bw <= 6 then
+                    Hp(hx + 1, hy + 1, 3, 5, g)
+                    Hp(hx + 4, hy + 1, 1, 5, C.cream)
+                    Hp(hx + 1, hy + 2, 3, 2, qc)
+                    if q >= 4 then Hp(hx + 1, hy + 1, 3, 1, C.gold) end
+                else
+                    Hp(hx + 1, hy + 1, 4, 5, g)
+                    Hp(hx + 5, hy + 1, 3, 5, C.cream)
+                    Hp(hx + 1, hy + 2, 4, 2, qc)
+                    if q >= 4 then Hp(hx + 1, hy + 1, 4, 1, C.gold) end
                 end
                 if q >= 5 and floor(t * 2 + i + s) % 4 == 0 then
-                    Hp(hx + 6, hy - 1, 2, 2, C.white)
+                    Hp(hx + bw - 2, hy - 1, 2, 2, C.white)
                 end
             end
         end
@@ -891,11 +920,16 @@ function SceneView:DrawShelfItem(it)
             W(x0 + 2, y0, 4, 14, C.wood3)
         end
         local sh = State.data.shelves and State.data.shelves[bindId]
+        local cap = State.ShelfCapacity and State.ShelfCapacity() or 4
         if sh then
-            for s = 1, 4 do
-                if sh[s] ~= "" then
+            for s = 1, cap do
+                if sh[s] and sh[s] ~= "" then
                     local title = State.BookInfo(sh[s])
-                    if title then W(x0 + 3, y0 + s * 3 - 2, 3, 2, Config.GENRES[title.genre].color) end
+                    if title then
+                        local colIdx = (s - 1) % 3
+                        local rowIdx = (s - 1) // 3
+                        W(x0 + 1.5 + colIdx * 2, y0 - 2 + rowIdx * 3, 1.8, 2.2, Config.GENRES[title.genre].color)
+                    end
                 end
             end
         end
@@ -994,7 +1028,7 @@ function SceneView:DrawCounterItem(it)
     elseif not self.build_.active and World.HasCounterWork()
         and World.player and World.player.state ~= "toCashier" and World.player.state ~= "cashiering" then
         local hop = abs(sin(self.t * 4.5)) * 3
-        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我收银", 11, C.goldHi, "center", 255)
+        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我收银", 12, C.goldHi, "center", 255)
     end
 end
 
@@ -1016,7 +1050,7 @@ function SceneView:DrawBarItem(it)
     elseif not self.build_.active and World.HasBarWork()
         and World.player and World.player.state ~= "toBar" and World.player.state ~= "brewing" then
         local hop = abs(sin(self.t * 4.5)) * 3
-        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我榨汁", 11, C.goldHi, "center", 255)
+        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 5) * Z - hop, "点我榨汁", 12, C.goldHi, "center", 255)
     end
     if World.dingT < 0.7 then
         local a = floor(255 * (1 - World.dingT / 0.7))
@@ -1113,17 +1147,28 @@ function SceneView:DrawActor(a, pal, isCust, spriteKey)
     end
 
     local drawY = wy + 3 - 15 + (sitting and 1.2 or 0)
-    if DrawSpriteFrame(spr, col, row, wx - 5.5, drawY, 11, 15, flipX) then
-        return
+    if not DrawSpriteFrame(spr, col, row, wx - 5.5, drawY, 11, 15, flipX) then
+        local hs = Z * 0.5
+        local frame = (moving and floor((a.anim or 0) * 7) % 2) or 0
+        local bob = (frame == 1) and -1 or 0
+        local sx = OX + floor((wx - 4) * Z)
+        local sy = OY + floor((wy + 3 - 11) * Z) + bob * max(1, floor(Z * 0.25))
+        if sitting then sy = sy + Z end
+        Sprites.Char(nv, sx, sy, hs, pal, a.dir, frame, sitting)
     end
-
-    local hs = Z * 0.5
-    local frame = (moving and floor((a.anim or 0) * 7) % 2) or 0
-    local bob = (frame == 1) and -1 or 0
-    local sx = OX + floor((wx - 4) * Z)
-    local sy = OY + floor((wy + 3 - 11) * Z) + bob * max(1, floor(Z * 0.25))
-    if sitting then sy = sy + Z end
-    Sprites.Char(nv, sx, sy, hs, pal, a.dir, frame, sitting)
+    if isCust and a.book and (a.state == "toQueue" or a.state == "queue" or a.state == "toSeat") then
+        local title, quality = State.BookInfo(a.book)
+        if title then
+            local g = Config.GENRES[title.genre].color
+            local qc = Pix.Q[quality.id]
+            local offX = (dir == "left") and -8 or ((dir == "right") and 2 or -3)
+            local hx, hy = floor(wx * 2 + offX), floor((wy - 4.5) * 2)
+            Hp(hx, hy, 7, 6, C.ink)
+            Hp(hx + 1, hy + 1, 3, 4, g)
+            Hp(hx + 4, hy + 1, 2, 4, C.cream)
+            if quality.id >= 4 then Hp(hx + 1, hy + 1, 3, 1, qc) end
+        end
+    end
 end
 
 -- ---------------------------------------------------------------------------

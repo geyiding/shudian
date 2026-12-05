@@ -16,10 +16,12 @@ local SHELF_COUNT = 17     -- 最多 14 书架 + 3 展书台
 local CABINET_COUNT = 4    -- 典藏展柜最多 4 席
 local SEAT_COUNT = 8       -- 阅读桌椅最多 4 组 × 2 席
 local SLOTS_PER_SHELF = 4
+local MAX_SLOTS_PER_SHELF = 12
 State.SHELF_COUNT = SHELF_COUNT
 State.CABINET_COUNT = CABINET_COUNT
 State.SEAT_COUNT = SEAT_COUNT
 State.SLOTS_PER_SHELF = SLOTS_PER_SHELF
+State.MAX_SLOTS_PER_SHELF = MAX_SLOTS_PER_SHELF
 
 local function Touch()
     State.version = State.version + 1
@@ -51,6 +53,13 @@ function State.BookInfo(key)
     local quality = Config.QUALITIES[q]
     if not title or not quality then return nil end
     return title, quality, Config.GENRES[title.genre]
+end
+
+function State.BookTier(titleOrId)
+    local ti = type(titleOrId) == "table" and titleOrId or Config.TITLES[titleOrId]
+    local tiers = Config.BOOK_TIERS
+    if not tiers then return nil end
+    return tiers[(ti and ti.tier) or 1] or tiers[1]
 end
 
 -- ---------------------------------------------------------------- 书店等级（经验 = stats.earned）
@@ -111,6 +120,7 @@ local bonusCache = {
     genreCounts = {},
     titleCounts = {},
     titleTotal = {},
+    genreGoal = {},
     collected = 0,
     totalEntries = #Config.TITLES * #Config.QUALITIES,
     milestoneDesc = "收集30种 售/委+5%",
@@ -120,6 +130,10 @@ for g = 1, #Config.GENRES do
 end
 for _, ti in ipairs(Config.TITLES) do
     bonusCache.titleTotal[ti.genre] = (bonusCache.titleTotal[ti.genre] or 0) + 1
+end
+for g = 1, #Config.GENRES do
+    local tot = bonusCache.titleTotal[g] or 4
+    bonusCache.genreGoal[g] = math.min(tot, Config.GENRE_SET_GOAL or tot)
 end
 
 local seenTitles = {}
@@ -161,7 +175,8 @@ function State.Bonuses()
     bonusCache.collected = totalCollected
 
     for g, gb in pairs(Config.GENRE_BONUSES) do
-        if bonusCache.titleCounts[g] >= (bonusCache.titleTotal[g] or 4) then
+        local goal = bonusCache.genreGoal[g] or (bonusCache.titleTotal[g] or 4)
+        if bonusCache.titleCounts[g] >= goal then
             bonusCache.genreUnlocked[g] = true
             bonusCache[gb.id] = (bonusCache[gb.id] or 0) + gb.val
         end
@@ -291,7 +306,7 @@ function State.NewData()
         cabinets = { "", "", "", "" },
         shelfMode = {},
         rentals = {},
-        upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0 },
+        upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0, shelfCap = 0 },
         staffDuty = { cashier = true, barista = true },
         pity = { [3] = 0, [4] = 0, [5] = 0 },
         zones = { front = true },
@@ -312,10 +327,12 @@ function State.NewData()
         bestRev = 0,
     }
     for i = 1, SHELF_COUNT do
-        d.shelves[i] = { "", "", "", "" }
+        local slots = {}
+        for s = 1, MAX_SLOTS_PER_SHELF do slots[s] = "" end
+        d.shelves[i] = slots
     end
-    -- 毛坯开局：送 6 本初始图书留在书库背包，摆好书架后立刻自动上架
-    local starters = { "3:3", "5:2", "11:3", "17:2", "8:3", "19:2" }
+    -- 毛坯开局：送 6 本初始图书（含 5 本示范精讲典籍），摆好书架后立刻自动上架
+    local starters = { "1:4", "2:3", "3:3", "4:4", "5:3", "6:2" }
     for _, k in ipairs(starters) do
         d.inventory[k] = 1
         d.collection[k] = true
@@ -366,10 +383,11 @@ function State.Load(tbl)
     if type(tbl.shelves) == "table" then
         for i = 1, SHELF_COUNT do
             local s = tbl.shelves[i]
-            d.shelves[i] = { "", "", "", "" }
+            local slots = d.shelves[i]
+            for j = 1, MAX_SLOTS_PER_SHELF do slots[j] = "" end
             if type(s) == "table" then
-                for j = 1, SLOTS_PER_SHELF do
-                    if State.BookInfo(s[j]) then d.shelves[i][j] = s[j] end
+                for j = 1, MAX_SLOTS_PER_SHELF do
+                    if State.BookInfo(s[j]) then slots[j] = s[j] end
                 end
             end
         end
@@ -485,10 +503,11 @@ function State.Load(tbl)
                 else
                     bid = nil
                 end
+                local def = Config.Find(Config.FURNITURE, it.type)
                 local cand = {
                     uid = uid, type = it.type,
                     c = math.floor(it.c), r = math.floor(it.r),
-                    rot = int(it.rot, 0) % 2, bindId = bid,
+                    rot = (def and def.rotatable) and (int(it.rot, 0) % 2) or 0, bindId = bid,
                 }
                 if Map.ValidatePlacement(d.layout, d.zones, cand) then
                     d.layout[#d.layout + 1] = cand
@@ -633,7 +652,11 @@ function State.Serialize(extraBooks)
     end
     local shelves = {}
     for i = 1, SHELF_COUNT do
-        shelves[i] = { d.shelves[i][1], d.shelves[i][2], d.shelves[i][3], d.shelves[i][4] }
+        local row = {}
+        for s = 1, MAX_SLOTS_PER_SHELF do
+            row[s] = d.shelves[i][s] or ""
+        end
+        shelves[i] = row
     end
     local cabinets = { d.cabinets[1], d.cabinets[2], d.cabinets[3], d.cabinets[4] }
     local shelfMode = {}
@@ -1013,8 +1036,8 @@ function State.StoreFurniture(uid)
     if (it.type == "shelf" or it.type == "book_table") and it.bindId then
         local sh = d.shelves[it.bindId]
         if sh then
-            for s = 1, SLOTS_PER_SHELF do
-                if sh[s] ~= "" then
+            for s = 1, MAX_SLOTS_PER_SHELF do
+                if sh[s] and sh[s] ~= "" then
                     State.InvAdd(sh[s], 1)
                     sh[s] = ""
                     returnedBooks = returnedBooks + 1
@@ -1342,10 +1365,16 @@ function State.ShelfSlot(i, s)
     return State.data.shelves[i][s]
 end
 
+function State.ShelfCapacity()
+    local arr = Config.SHELF_CAPS or { 4, 6, 8, 12 }
+    return arr[Clamp(State.Level("shelfCap") + 1, 1, #arr)]
+end
+
 function State.ShelfEmptyCount(i)
     if not State.ShelfUnlocked(i) then return 0 end
     local n = 0
-    for s = 1, SLOTS_PER_SHELF do
+    local cap = State.ShelfCapacity()
+    for s = 1, cap do
         if State.data.shelves[i][s] == "" then n = n + 1 end
     end
     return n
@@ -1372,9 +1401,10 @@ end
 
 function State.BooksOnShelves()
     local n = 0
+    local cap = State.ShelfCapacity()
     for i = 1, SHELF_COUNT do
         if State.ShelfUnlocked(i) then
-            for s = 1, SLOTS_PER_SHELF do
+            for s = 1, cap do
                 if State.data.shelves[i][s] ~= "" then n = n + 1 end
             end
         end
@@ -1401,12 +1431,13 @@ end
 function State.PlaceOnShelf(i, key, preferSlot)
     if not State.ShelfUnlocked(i) then return nil end
     if (State.data.inventory[key] or 0) <= 0 then return nil end
+    local cap = State.ShelfCapacity()
     local shelf = State.data.shelves[i]
     local slot = nil
-    if preferSlot and shelf[preferSlot] == "" then
+    if preferSlot and preferSlot <= cap and shelf[preferSlot] == "" then
         slot = preferSlot
     else
-        for s = 1, SLOTS_PER_SHELF do
+        for s = 1, cap do
             if shelf[s] == "" then slot = s break end
         end
     end
@@ -1431,7 +1462,8 @@ function State.FillShelf(i, maxTake, force)
     if not State.ShelfUnlocked(i) then return 0 end
     local mode = State.ShelfMode(i)
     if mode == "manual" and not force then return 0 end
-    local limit = maxTake or SLOTS_PER_SHELF
+    local cap = State.ShelfCapacity()
+    local limit = maxTake or cap
     local placed = 0
     local list = State.InvList()
     table.sort(list, function(a, b)
@@ -1443,7 +1475,7 @@ function State.FillShelf(i, maxTake, force)
     -- 均衡模式：优先挑书架上尚缺的品质
     local hasQ = {}
     if mode == "balanced" then
-        for s = 1, SLOTS_PER_SHELF do
+        for s = 1, cap do
             local k = State.data.shelves[i][s]
             if k ~= "" then
                 local _, q = State.ParseKey(k)
@@ -1452,7 +1484,7 @@ function State.FillShelf(i, maxTake, force)
         end
     end
 
-    for s = 1, SLOTS_PER_SHELF do
+    for s = 1, cap do
         if placed >= limit then break end
         if State.data.shelves[i][s] == "" then
             local chosenIdx = nil
@@ -1562,15 +1594,16 @@ function State.SellBook(key, bonus, inCabinet)
     return got, quality and quality.rep or 0
 end
 
-function State.RentBook(key)
+function State.RentBook(key, days)
     local fee = State.RentFee(key)
     local got = State.Earn(fee, "rent")
+    local dur = math.max(1, math.floor(days or Config.RENT_DAYS))
     local d = State.data
-    d.rentals[#d.rentals + 1] = { k = key, d = d.day + Config.RENT_DAYS }
+    d.rentals[#d.rentals + 1] = { k = key, d = d.day + dur }
     d.stats.rented = d.stats.rented + 1
     d.today.rentedCount = (d.today.rentedCount or 0) + 1
     Touch()
-    return got
+    return got, dur
 end
 
 function State.ProcessReturns()
@@ -1618,6 +1651,32 @@ function State.BoxPityRemaining(boxId)
     return math.max(1, box.pity - cur)
 end
 
+local TITLES_BY_TIER = { {}, {}, {}, {}, {} }
+for _, ti in ipairs(Config.TITLES) do
+    local tr = math.max(1, math.min(5, ti.tier or 1))
+    local bucket = TITLES_BY_TIER[tr]
+    bucket[#bucket + 1] = ti.id
+end
+
+local function RollTitleId(tierWeights)
+    if type(tierWeights) == "table" then
+        local sum = 0
+        for i = 1, 5 do sum = sum + (tierWeights[i] or 0) end
+        if sum > 0 then
+            local r = math.random() * sum
+            local acc = 0
+            for i = 1, 5 do
+                acc = acc + (tierWeights[i] or 0)
+                if r <= acc and #TITLES_BY_TIER[i] > 0 then
+                    local bucket = TITLES_BY_TIER[i]
+                    return bucket[math.random(1, #bucket)]
+                end
+            end
+        end
+    end
+    return math.random(1, #Config.TITLES)
+end
+
 function State.OpenBox(boxId)
     local box = Config.Find(Config.BOXES, boxId)
     if not box then return false, "无此盲盒" end
@@ -1635,7 +1694,7 @@ function State.OpenBox(boxId)
             q = pityQ
         end
         if pityQ and q >= pityQ then hitPityQ = true end
-        local t = math.random(1, #Config.TITLES)
+        local t = RollTitleId(box.tierWeights)
         local key = State.MakeKey(t, q)
         local isNew = not d.collection[key]
         d.collection[key] = true
