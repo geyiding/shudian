@@ -1,12 +1,10 @@
 -- ============================================================================
--- World.lua  店内实时模拟：店主移动、顾客 AI、收银、吧台、营业日、飘字
---
--- 顾客状态机：
---   toShelf → browse ─┬─(买/借) → toQueue → queue → (结账) → toDoor
---                     ├─(看书)  → toSeat  → sit(点饮品 → 送达 → 阅读) → toDoor
---                     └─(没书)  → confused → toDoor（口碑 -1）
---   排队/等饮品超时 → 生气离开（口碑 -2，书放回）
--- 店主：点地面寻路；站在收银位自动结账；站在吧台位自动冲泡；端着饮品靠近顾客自动送达
+-- World.lua  店内实时模拟（V1 全自动经营）：
+--   * 三名常驻员工全部自动干活：收银员、调饮师、店长（自动补货+巡店）
+--   * 玩家不再点击走位；营业日打烊后 4 秒夜晚过渡并自动开启次日，全流程非阻塞
+--   * 顾客状态机：toShelf → browse ─┬─(买/借) → toQueue → queue → (收银员结账) → toDoor
+--                                  ├─(看书)  → toSeat  → sit(点饮品 → 调饮师送达 → 阅读) → toDoor
+--                                  └─(没书)  → confused → toDoor
 -- ============================================================================
 
 local Config = require("game/Config")
@@ -15,43 +13,51 @@ local Map = require("game/Map")
 
 local World = {}
 
-World.player = nil
+World.player = nil     -- 店长（自动补货 + 巡店）
+World.cashier = nil    -- 常驻收银员
+World.barista = nil    -- 常驻调饮师
 World.customers = {}
 World.queue = {}
 World.orders = {}
 World.seatOcc = {}
 World.reserved = {}
+World.cabReserved = {}
 World.floats = {}
-World.phase = "open"         -- open / closing / closed
+World.tips = {}        -- 签名以上书成交冒出的小费钱袋气泡
+World.phase = "open"   -- setup / open / closing / night
+World.buildMode = false
 World.paused = false
 World.time = 0
 World.spawnT = 2
 World.closeT = 0
+World.nightT = 0
 World.checkoutT = 0
 World.checkoutNeed = 1
 World.brewT = 0
 World.brewNeed = 1
-World.brewDrink = nil         -- 正在榨的果汁 id（果汁机动画用）
-World.dingT = 99              -- 距上次出杯的时间
+World.brewDrink = nil
+World.lastBrewDrink = 1
+World.dingT = 99
 World.tapMark = { c = 0, r = 0, t = 99 }
-World.hint = "move"
+World.hint = "auto"
 World.hintTarget = { kind = nil, idx = 0 }
-World.cb = {}                -- onOpenShelf(i) / onDayEnd() / onToast(msg)
+World.lastReport = nil
+World.cb = {}          -- onOpenShelf(i) / onDayEnd(report) / onToast(msg) / onSfx(name, gain) / onUnlockZone(id)
 
 local pool = {}
 local nextUid = 0
 local menuBuf = {}
 
--- 提示文案（固定字符串，避免每帧拼接）
 World.HINTS = {
-    move    = "点击地面移动",
-    deliver = "把果汁送给顾客",
-    queue   = "收银台有人排队",
-    brew    = "去果汁机榨汁",
-    stock   = "点书架上架新书",
-    empty   = "书卖光了 去开盲盒",
-    closing = "打烊中…",
+    setup   = "点右下「装修」买并摆好 收银台·书架·阅读桌",
+    auto    = "店员自动营业中 · 可点右下「装修」随时调整布局",
+    order   = "有可交付的熟客委托",
+    empty   = "书卖光了 去开盲盒补货",
+    closing = "打烊送客 · 即将自动开店",
+    night   = "夜晚休整 · 即将天亮营业",
 }
+
+local PATROL_FALLBACK = { { 4, 4 }, { 4, 8 }, { 5, 6 }, { 2, 8 } }
 
 -- ---------------------------------------------------------------- 工具
 local function RandRange(t)
@@ -66,7 +72,6 @@ local function WeightedKey(weights)
     local total = 0
     for _, w in pairs(weights) do total = total + w end
     local r = math.random() * total
-    -- 固定顺序遍历，保证可复现
     for _, k in ipairs({ "buy", "borrow", "read" }) do
         local w = weights[k] or 0
         if r < w then return k end
@@ -82,14 +87,17 @@ local function Sfx(name, gain)
     if World.cb.onSfx then World.cb.onSfx(name, gain) end
 end
 
--- ---------------------------------------------------------------- 飘字池
-local FLOAT_POOL = 24
+-- ---------------------------------------------------------------- 飘字池 / 小费池 / 特效事件池
+local FLOAT_POOL = 28
 for i = 1, FLOAT_POOL do
     World.floats[i] = { active = false, x = 0, y = 0, t = 0, text = "", color = "gold" }
 end
 
--- ---------------------------------------------------------------- 特效事件（SceneView 每帧取走）
--- kind: enter / coin / heart / angry / ding / deliver / stock / confused
+local TIP_POOL = 6
+for i = 1, TIP_POOL do
+    World.tips[i] = { active = false, x = 0, y = 0, amount = 0, t = 0 }
+end
+
 local EVENT_POOL = 32
 World.events = {}
 World.eventHead, World.eventTail = 1, 1
@@ -106,7 +114,6 @@ function World.Emit(kind, x, y, n)
     end
 end
 
--- 取下一条事件（没有则返回 nil）
 function World.PollEvent()
     if World.eventHead == World.eventTail then return nil end
     local e = World.events[World.eventHead]
@@ -124,6 +131,43 @@ function World.AddFloat(x, y, text, color)
     best.x, best.y, best.t = x, y, 0
     best.text = text
     best.color = color or "gold"
+end
+
+function World.AddTip(x, y, amount)
+    if amount <= 0 then return end
+    local slot = nil
+    for _, tp in ipairs(World.tips) do
+        if not tp.active then slot = tp break end
+        if not slot or tp.t > slot.t then slot = tp end
+    end
+    slot.active = true
+    slot.x, slot.y, slot.amount, slot.t = x, y, math.max(1, math.floor(amount)), 0
+end
+
+function World.ClaimTip(idx, halfAuto)
+    local tp = World.tips[idx]
+    if not tp or not tp.active then return 0 end
+    tp.active = false
+    local got = halfAuto and math.max(1, math.floor(tp.amount * 0.5)) or tp.amount
+    got = State.Earn(got, "tip")
+    World.AddFloat(tp.x, tp.y - 0.6, "小费+" .. got, "gold")
+    World.Emit("coin", tp.x, tp.y, halfAuto and 2 or 5)
+    if not halfAuto then World.Emit("tip_claim", tp.x, tp.y, got) end
+    Sfx("coin", halfAuto and 0.45 or 0.8)
+    return got
+end
+
+function World.TapTip(wx, wy)
+    for idx, tp in ipairs(World.tips) do
+        if tp.active then
+            local tx, ty = tp.x * 8, tp.y * 8
+            if math.abs(wx - tx) <= 7 and math.abs(wy - ty) <= 7 then
+                World.ClaimTip(idx, false)
+                return true
+            end
+        end
+    end
+    return false
 end
 
 -- ---------------------------------------------------------------- 角色移动
@@ -156,7 +200,6 @@ local function GoTo(a, gc, gr)
     return true
 end
 
--- 返回 true 表示已到达终点（或本来就没在走）
 local function StepMove(a, dt, speed)
     if not a.moving then return true end
     local tc, tr = Map.IdxToTile(a.path[a.pi])
@@ -192,43 +235,140 @@ end
 function World.Init(callbacks)
     World.cb = callbacks or {}
     World.player = NewActor()
-    World.player.carry = nil        -- 端着的饮品 id
-    World.player.carryFor = nil     -- 送给哪位顾客
-    World.player.carryUid = 0
-    World.player.onArrive = nil     -- 到达后的动作 { kind, idx }
+    World.cashier = NewActor()
+    World.barista = NewActor()
     World.Reset()
 end
 
--- 清空店内（读档 / 新档 / 新的一天）
-function World.Reset()
+-- 街道行人对象池（6 槽，零分配）
+local MAX_PEDS = 6
+World.pedestrians = {}
+for i = 1, MAX_PEDS do
+    World.pedestrians[i] = {
+        active = false, x = 0, y = 26, vx = 2, dir = "right", anim = 0,
+        turnIn = false, turned = false, targetDoorX = 8.5,
+        pal = { h = Config.HAIR_COLORS[1], s = Config.SKIN_COLORS[1], c = Config.SHIRT_COLORS[1], p = Config.PANTS_COLORS[1], a = Config.SHIRT_COLORS[1] },
+    }
+end
+local pedSpawnT = 3.0
+
+local function SyncActorsToMap()
+    if Map.counter and Map.counter.staff then
+        local cs = Map.counter.staff
+        PlaceAt(World.cashier, cs[1], cs[2])
+        World.cashier.dir = "down"
+        World.cashier.idleT = 0
+        World.cashier.active = true
+    else
+        World.cashier.dir = "down"
+        World.cashier.idleT = 0
+        World.cashier.active = false
+        PlaceAt(World.cashier, -2, -2)
+    end
+
+    if Map.bar and Map.bar.staff then
+        local bs = Map.bar.staff
+        PlaceAt(World.barista, bs[1], bs[2])
+        World.barista.dir = "down"
+        World.barista.state = "atBar"
+        World.barista.carry = nil
+        World.barista.carryFor = nil
+        World.barista.carryUid = 0
+        World.barista.idleT = 0
+        World.barista.active = true
+    else
+        World.barista.dir = "down"
+        World.barista.state = "atBar"
+        World.barista.carry = nil
+        World.barista.carryFor = nil
+        World.barista.carryUid = 0
+        World.barista.idleT = 0
+        World.barista.active = false
+        PlaceAt(World.barista, -2, -2)
+    end
+
+    local p = World.player
+    local pts = Map.PatrolPoints and Map.PatrolPoints()
+    local mp = (pts and pts[1]) or { 6, 19 }
+    PlaceAt(p, mp[1], mp[2])
+    p.dir = "down"
+    p.state = "idle"
+    p.targetShelf = nil
+    p.carryBooks = 0
+    p.idleT = 0
+    p.patrolIdx = 1
+end
+
+local function ClearTransientCustomers()
     for i = #World.customers, 1, -1 do
-        pool[#pool + 1] = World.customers[i]
+        local cust = World.customers[i]
+        if cust.book then State.ReturnBook(cust.shelf, cust.slot, cust.book, cust.fromCabinet) end
+        cust.book = nil
+        pool[#pool + 1] = cust
         World.customers[i] = nil
     end
     for i = #World.queue, 1, -1 do World.queue[i] = nil end
     for i = #World.orders, 1, -1 do World.orders[i] = nil end
-    for i = 1, #Map.seats do World.seatOcc[i] = nil end
-    for i = 1, #Map.shelves do World.reserved[i] = {} end
-    for _, f in ipairs(World.floats) do f.active = false end
-    local p = World.player
-    PlaceAt(p, 4, 9)
-    p.dir = "down"
-    p.carry, p.carryFor, p.onArrive = nil, nil, nil
-    World.phase = "open"
-    World.spawnT = 2
-    World.closeT = 0
+    for i = 1, Map.SEAT_CAP do World.seatOcc[i] = nil end
+    for i = 1, Map.SHELF_CAP do
+        if not World.reserved[i] then World.reserved[i] = {}
+        else for k in pairs(World.reserved[i]) do World.reserved[i][k] = nil end end
+    end
+    for i = 1, Map.CABINET_CAP do World.cabReserved[i] = nil end
+    for idx, tp in ipairs(World.tips) do
+        if tp.active then World.ClaimTip(idx, true) end
+    end
     World.checkoutT = 0
     World.brewT = 0
     World.brewDrink = nil
+end
+
+function World.Reset()
+    Map.ApplyLayout(State.data and State.data.layout or {}, State.data and State.data.zones or { front = true })
+    for i = 1, MAX_PEDS do World.pedestrians[i].active = false end
+    pedSpawnT = 2.0
+    ClearTransientCustomers()
+    for _, f in ipairs(World.floats) do f.active = false end
+
+    SyncActorsToMap()
+
+    World.buildMode = false
+    World.phase = State.IsShopReady() and "open" or "setup"
+    World.spawnT = 2
+    World.closeT = 0
+    World.nightT = 0
+    World.lastBrewDrink = 1
     World.dingT = 99
     World.paused = false
+end
+
+function World.EnterBuildMode()
+    if World.buildMode then return end
+    ClearTransientCustomers()
+    World.buildMode = true
+    World.hint = "setup"
+end
+
+function World.ExitBuildMode()
+    if not World.buildMode then return end
+    World.buildMode = false
+    Map.ApplyLayout(State.data.layout, State.data.zones)
+    SyncActorsToMap()
+    if State.IsShopReady() then
+        State.data.openedOnce = true
+        if World.phase == "setup" then
+            World.phase = "open"
+            World.spawnT = 1.2
+        end
+    else
+        World.phase = "setup"
+    end
 end
 
 function World.IsReserved(i, s)
     return World.reserved[i] and World.reserved[i][s] ~= nil
 end
 
--- 顾客手里未结账的书（存档时视为回库）
 function World.InFlightBooks()
     local list = {}
     for _, c in ipairs(World.customers) do
@@ -237,139 +377,144 @@ function World.InFlightBooks()
     return list
 end
 
--- ---------------------------------------------------------------- 店主点击
+-- ---------------------------------------------------------------- 交互（去忙碌：点地面不再移动店长）
 function World.Tap(c, r)
-    if World.paused or World.phase == "closed" then return end
-    local p = World.player
+    if World.paused then return end
+    local z = Map.ZoneOfTile and Map.ZoneOfTile(c, r)
+    if z and z ~= "wall" and z ~= "frontwall" and z ~= "street" and not State.ZoneUnlocked(z) then
+        if World.cb.onUnlockZone then World.cb.onUnlockZone(z) end
+        return
+    end
     local kind, ref = Map.Kind(c, r)
     if not kind then return end
     World.tapMark.c, World.tapMark.r, World.tapMark.t = c, r, 0
-    p.onArrive = nil
-    local pc, pr = CurrentTile(p)
-
     if kind == "shelf" then
-        if not State.ShelfUnlocked(ref) then
+        if State.ShelfUnlocked(ref) then
+            if World.cb.onOpenShelf then World.cb.onOpenShelf(ref) end
+        else
             Toast("升级「书架」解锁")
-            return
         end
-        local acc = Map.Nearest(Map.shelves[ref].access, pc, pr)
-        if acc and GoTo(p, acc[1], acc[2]) then
-            p.onArrive = { kind = "shelf", idx = ref }
-            if not p.moving then World.Arrive() end
+    elseif kind == "cabinet" then
+        if State.CabinetsUnlocked() then
+            Toast("典藏展柜：收藏家高价收购稀缺书")
+        else
+            if World.cb.onUnlockZone then World.cb.onUnlockZone("gallery") end
         end
-    elseif kind == "counter" then
-        GoTo(p, Map.counter.staff[1], Map.counter.staff[2])
-    elseif kind == "bar" then
-        GoTo(p, Map.bar.staff[1], Map.bar.staff[2])
-    elseif kind == "chair" or kind == "table" then
-        local seat = Map.seats[ref]
-        if kind == "table" then
-            -- 点桌子：优先去有人等饮品的那把椅子
-            for i, s in ipairs(Map.seats) do
-                if s.table[1] == c and s.table[2] == r and World.seatOcc[i] then seat = s break end
-            end
-        end
-        local acc = Map.Nearest(seat.adj, pc, pr)
-        if acc then GoTo(p, acc[1], acc[2]) end
-    elseif kind == "floor" or kind == "door" then
-        GoTo(p, c, r)
+    elseif kind == "zoneLock" and World.cb.onUnlockZone then
+        World.cb.onUnlockZone(ref)
     end
 end
 
-function World.Arrive()
-    local p = World.player
-    local act = p.onArrive
-    p.onArrive = nil
-    if not act then return end
-    if act.kind == "shelf" then
-        p.dir = (Map.shelves[act.idx].r < p.r) and "up" or "down"
-        if World.cb.onOpenShelf then World.cb.onOpenShelf(act.idx) end
-    end
-end
-
--- 让店主走向最近的、有空位的书架并打开（书库「去上架」）
 function World.GoStock()
-    local p = World.player
-    local best, bestD = nil, math.huge
-    for i = 1, State.ShelvesUnlocked() do
-        if State.ShelfEmptyCount(i) > 0 then
-            local acc = Map.Nearest(Map.shelves[i].access, p.c, p.r)
-            if acc then
-                local d = math.abs(acc[1] - p.c) + math.abs(acc[2] - p.r)
-                if d < bestD then best, bestD = i, d end
-            end
+    for i = 1, Map.SHELF_CAP do
+        if Map.shelves[i] and State.ShelfUnlocked(i) and State.ShelfEmptyCount(i) > 0 then
+            if World.cb.onOpenShelf then World.cb.onOpenShelf(i) end
+            return true
         end
     end
-    if not best then
-        Toast("书架都满了")
-        return false
+    for i = 1, Map.SHELF_CAP do
+        if Map.shelves[i] and State.ShelfUnlocked(i) then
+            if World.cb.onOpenShelf then World.cb.onOpenShelf(i) end
+            return true
+        end
     end
-    local s = Map.shelves[best]
-    World.Tap(s.c, s.r)
-    return true
+    Toast("请先点右下「装修」摆放书架")
+    return false
 end
 
 -- ---------------------------------------------------------------- 顾客
 local function SpawnInterval()
     local rep = State.data.rep
     local base = Config.SPAWN_BASE * (1 - rep / 100 * Config.SPAWN_REP_CUT)
-    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign")) * (1 + State.Bonuses().spawn)
+    local lv9 = (State.StoreLevel() >= 9) and Config.LV9_SPAWN_BONUS or 0
+    local furnBoost = math.min(1.2, math.max(0, State.FurnitureUsed() - 3) * (Config.FURN_SPAWN_STEP or 0.05))
+    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign") + lv9) * (1 + State.Bonuses().spawn) * (1 + furnBoost)
     return base / mult
 end
 
 local function MaxCustomers()
-    return math.min(Config.MAX_CUSTOMERS, 3 + State.ShelvesUnlocked() + State.SeatsUnlocked())
+    return State.CustomerCap()
 end
 
 local function PickType()
-    local total = 0
+    local lv = State.StoreLevel()
+    local cabN = State.CabinetFilledCount()
     local rep = State.data.rep
+    local total = 0
     for _, t in ipairs(Config.CUSTOMER_TYPES) do
-        total = total + t.weight + (t.repWeight or 0) * rep
+        if not t.unlockLv or lv >= t.unlockLv then
+            total = total + t.weight + (t.cabWeight or 0) * cabN + (t.repWeight or 0) * rep
+        end
     end
     local r = math.random() * total
     for _, t in ipairs(Config.CUSTOMER_TYPES) do
-        local w = t.weight + (t.repWeight or 0) * rep
-        if r < w then return t end
-        r = r - w
+        if not t.unlockLv or lv >= t.unlockLv then
+            local w = t.weight + (t.cabWeight or 0) * cabN + (t.repWeight or 0) * rep
+            if r < w then return t end
+            r = r - w
+        end
     end
     return Config.CUSTOMER_TYPES[1]
 end
 
 local function FreeSeat()
-    for i = 1, State.SeatsUnlocked() do
-        if not World.seatOcc[i] then return i end
+    for i = 1, Map.SEAT_CAP do
+        if Map.seats[i] and State.SeatUnlocked(i) and not World.seatOcc[i] then return i end
     end
     return nil
 end
 
--- 按顾客口味挑一本可用的书；返回 shelf, slot
 local function ChooseBook(cust, intent)
     local ty = cust.type
-    local bonus = 0
-    local bestI, bestS, bestScore = nil, nil, -math.huge
-    for i = 1, State.ShelvesUnlocked() do
-        local shelf = State.data.shelves[i]
-        for s = 1, State.SLOTS_PER_SHELF do
-            local key = shelf[s]
-            if key ~= "" and not World.IsReserved(i, s) then
-                local title, quality = State.BookInfo(key)
-                local ok = title ~= nil and quality.id >= ty.minQ
-                if ok and intent == "buy" then
-                    bonus = (ty.id == "collector" and quality.id >= Config.Q_HARD) and Config.COLLECTOR_BONUS or 0
-                    ok = State.BookPrice(key) * (1 + bonus) <= ty.budget
-                elseif ok and intent == "borrow" then
-                    ok = State.RentFee(key) <= ty.budget * 0.5
+    local bonus = 0.0
+    -- 收藏家优先逛展柜
+    if ty.id == "collector" and intent == "buy" and State.CabinetsUnlocked() then
+        local bestCab, bestCabScore = nil, -math.huge
+        for ci = 1, Map.CABINET_CAP do
+            local cab = Map.cabinets[ci]
+            if cab then
+                local key = State.data.cabinets[ci]
+                if key and key ~= "" and not World.cabReserved[ci] then
+                    local title, quality = State.BookInfo(key)
+                    if title and quality.id >= ty.minQ then
+                        local p = State.BookPrice(key, true) * (1 + Config.COLLECTOR_BONUS)
+                        if p <= ty.budget then
+                            local sc = quality.id * 4 + (ty.genres[title.genre] or 0) * 2 + math.random()
+                            if sc > bestCabScore then bestCab, bestCabScore = ci, sc end
+                        end
+                    end
                 end
-                if ok then
-                    local score = (ty.genres[title.genre] or 0) * 2 + math.random() * 2
-                    if ty.id == "collector" then score = score + quality.id * 2 end
-                    if score > bestScore then bestI, bestS, bestScore = i, s, score end
+            end
+        end
+        if bestCab then return bestCab, 1, true end
+    end
+
+    local bestI, bestS, bestScore = nil, nil, -math.huge
+    for i = 1, Map.SHELF_CAP do
+        if Map.shelves[i] and State.ShelfUnlocked(i) then
+            local shelf = State.data.shelves[i]
+            for s = 1, State.SLOTS_PER_SHELF do
+                local key = shelf[s]
+                if key ~= "" and not World.IsReserved(i, s) then
+                    local title, quality = State.BookInfo(key)
+                    local ok = title ~= nil and quality.id >= ty.minQ
+                    if ok and intent == "buy" then
+                        bonus = ((ty.id == "bookworm" or ty.id == "collector") and quality.id >= Config.Q_HARD)
+                            and Config.COLLECTOR_BONUS or 0.0
+                        ok = State.BookPrice(key) * (1 + bonus) <= ty.budget
+                    elseif ok and intent == "borrow" then
+                        ok = State.RentFee(key) <= ty.budget * 0.5
+                    end
+                    if ok then
+                        local score = (ty.genres[title.genre] or 0) * 2 + math.random() * 2
+                        if ty.id == "bookworm" or ty.id == "collector" then score = score + quality.id * 2 end
+                        if score > bestScore then bestI, bestS, bestScore = i, s, score end
+                    end
                 end
             end
         end
     end
-    return bestI, bestS
+    return bestI, bestS, false
 end
 
 local function SetBubble(cust, bubble, t)
@@ -388,6 +533,7 @@ local function RemoveFrom(list, item)
 end
 
 local function RetargetQueue()
+    if not Map.counter then return end
     local spots = Map.counter.queue
     for i, cust in ipairs(World.queue) do
         local spot = spots[math.min(i, #spots)]
@@ -399,7 +545,6 @@ local function RetargetQueue()
     end
 end
 
--- 顾客离店（angry=true 时放回书、扣口碑）
 local function Leave(cust, mood)
     if cust.state == "toDoor" then return end
     if RemoveFrom(World.queue, cust) then
@@ -411,11 +556,13 @@ local function Leave(cust, mood)
         World.seatOcc[cust.seat] = nil
         cust.seat = nil
     end
-    if cust.shelf and cust.slot and World.reserved[cust.shelf][cust.slot] == cust then
+    if cust.fromCabinet and cust.shelf and World.cabReserved[cust.shelf] == cust then
+        World.cabReserved[cust.shelf] = nil
+    elseif not cust.fromCabinet and cust.shelf and cust.slot and World.reserved[cust.shelf][cust.slot] == cust then
         World.reserved[cust.shelf][cust.slot] = nil
     end
     if cust.book then
-        State.ReturnBook(cust.shelf, cust.slot, cust.book)
+        State.ReturnBook(cust.shelf, cust.slot, cust.book, cust.fromCabinet)
         cust.book = nil
     end
     if mood == "angry" then
@@ -435,7 +582,7 @@ local function Leave(cust, mood)
 end
 
 local function Spawn()
-    if #World.customers >= MaxCustomers() then return end
+    if not State.IsShopReady() or #World.customers >= MaxCustomers() then return end
     local cust = table.remove(pool) or NewActor()
     for k in pairs(cust) do cust[k] = nil end
     local base = NewActor()
@@ -453,34 +600,72 @@ local function Spawn()
     cust.dir = "up"
     cust.bubble, cust.bubbleT = nil, 0
     cust.timer, cust.patience, cust.patienceMax = 0, 0, 1
+    cust.fromCabinet = false
 
     local intent = WeightedKey(cust.type.intents)
     if intent == "read" and not FreeSeat() then
-        intent = math.random() < 0.6 and "buy" or "borrow"
+        intent = (cust.type.intents.borrow or 0) > 0 and math.random() < 0.4 and "borrow" or "buy"
     end
-    local i, s = ChooseBook(cust, intent)
-    if not i and intent == "buy" then
-        -- 买不起就改借
+    local i, s, isCab = ChooseBook(cust, intent)
+    if not i and intent == "buy" and (cust.type.intents.borrow or 0) > 0 then
         intent = "borrow"
-        i, s = ChooseBook(cust, intent)
+        i, s, isCab = ChooseBook(cust, intent)
     end
-    local shelfIdx
+    local shelfIdx, accList, faceR
     if i then
         cust.intent = intent
-        cust.shelf, cust.slot = i, s
-        World.reserved[i][s] = cust
+        cust.shelf, cust.slot, cust.fromCabinet = i, s, isCab
+        if isCab then
+            World.cabReserved[i] = cust
+            local cab = Map.cabinets[i]
+            accList, faceR = cab.access, cab.r
+        else
+            World.reserved[i][s] = cust
+            accList, faceR = Map.shelves[i].access, Map.shelves[i].r
+        end
         shelfIdx = i
         if intent == "read" then
             cust.seat = FreeSeat()
             World.seatOcc[cust.seat] = cust
         end
+    elseif intent == "read" and FreeSeat() then
+        -- 没挑到合适书也愿意坐下点果汁小憩（保证茶饮休闲营收）
+        cust.intent = "read"
+        cust.seat = FreeSeat()
+        World.seatOcc[cust.seat] = cust
+        cust.state = "toSeat"
+        local chair = Map.seats[cust.seat].chair
+        if not GoTo(cust, chair[1], chair[2]) then
+            Leave(cust)
+        end
+        World.customers[#World.customers + 1] = cust
+        World.Emit("enter", door[1] + 0.5, door[2] + 0.5)
+        Sfx("doorbell", 0.55)
+        print(string.format("[World] 顾客#%d %s 意图=cafeSeat 座位=%d", cust.uid, cust.type.name, cust.seat))
+        return
     else
         cust.intent = "none"
-        shelfIdx = math.random(1, State.ShelvesUnlocked())
+        shelfIdx = nil
+        local nSeen = 0
+        for si = 1, Map.SHELF_CAP do
+            if Map.shelves[si] and State.ShelfUnlocked(si) then
+                nSeen = nSeen + 1
+                if math.random(nSeen) == 1 then shelfIdx = si end
+            end
+        end
+        if not shelfIdx or not Map.shelves[shelfIdx] then
+            cust.state = "confused"
+            cust.timer = Config.CONFUSED_TIME
+            SetBubble(cust, "confused")
+            World.customers[#World.customers + 1] = cust
+            return
+        end
+        accList, faceR = Map.shelves[shelfIdx].access, Map.shelves[shelfIdx].r
     end
     cust.state = "toShelf"
     cust.targetShelf = shelfIdx
-    local acc = Map.Nearest(Map.shelves[shelfIdx].access, cust.c, cust.r)
+    cust.targetFaceR = faceR
+    local acc = Map.Nearest(accList, cust.c, cust.r)
     if not acc or not GoTo(cust, acc[1], acc[2]) then
         Leave(cust)
     end
@@ -500,7 +685,7 @@ local function UpdateCustomer(cust, dt)
         if StepMove(cust, dt, speed) then
             cust.state = "browse"
             cust.timer = RandRange(Config.BROWSE_TIME)
-            cust.dir = (Map.shelves[cust.targetShelf].r < cust.r) and "up" or "down"
+            cust.dir = ((cust.targetFaceR or cust.r) < cust.r) and "up" or "down"
         end
     elseif st == "browse" then
         cust.timer = cust.timer - dt
@@ -512,8 +697,13 @@ local function UpdateCustomer(cust, dt)
                 World.Emit("confused", cust.x, cust.y)
                 return
             end
-            World.reserved[cust.shelf][cust.slot] = nil
-            cust.book = State.TakeForCustomer(cust.shelf, cust.slot)
+            if cust.fromCabinet then
+                World.cabReserved[cust.shelf] = nil
+                cust.book = State.TakeForCustomer(cust.shelf, 1, true)
+            else
+                World.reserved[cust.shelf][cust.slot] = nil
+                cust.book = State.TakeForCustomer(cust.shelf, cust.slot, false)
+            end
             if not cust.book then
                 cust.intent = "none"
                 cust.state = "confused"
@@ -557,17 +747,30 @@ local function UpdateCustomer(cust, dt)
     elseif st == "toSeat" then
         if StepMove(cust, dt, speed) then
             local seat = Map.seats[cust.seat]
+            if not seat then
+                Leave(cust)
+                return
+            end
             cust.state = "sit"
             cust.dir = seat.face
             local menu = State.DrinkMenu(menuBuf)
-            cust.drink = Pick(menu).id
-            cust.drinkServed = false
-            cust.drinkAssigned = false
-            local pat = Config.DRINK_PATIENCE * (1 + State.Bonuses().patience)
-            cust.patience = pat
-            cust.patienceMax = pat
-            SetBubble(cust, "drink")
-            World.orders[#World.orders + 1] = cust
+            if Map.bar and #menu > 0 then
+                cust.drink = Pick(menu).id
+                cust.drinkServed = false
+                cust.drinkAssigned = false
+                local pat = Config.DRINK_PATIENCE * (1 + State.Bonuses().patience)
+                cust.patience = pat
+                cust.patienceMax = pat
+                SetBubble(cust, "drink")
+                World.orders[#World.orders + 1] = cust
+            else
+                -- 未摆设咖啡吧台时直接安心看书，避免必买吧台造成差评
+                cust.drink = nil
+                cust.drinkServed = true
+                cust.drinkAssigned = false
+                cust.timer = RandRange(Config.READ_TIME)
+                SetBubble(cust, nil)
+            end
         end
     elseif st == "sit" then
         if not cust.drinkServed then
@@ -599,40 +802,71 @@ local function UpdateCustomer(cust, dt)
     end
 end
 
--- ---------------------------------------------------------------- 收银 / 吧台 / 送饮品
-local function PlayerAt(tile)
-    local p = World.player
-    return not p.moving and p.c == tile[1] and p.r == tile[2]
-end
-
-local function UpdateCheckout(dt)
+-- ---------------------------------------------------------------- 收银员（常驻全自动）
+local function UpdateCashier(dt)
+    if not Map.counter then return end
+    local cs = World.cashier
+    local home = Map.counter.staff
+    if not home then return end
+    if not cs.active then
+        PlaceAt(cs, home[1], home[2])
+        cs.dir = "down"
+        cs.idleT = 0
+        cs.active = true
+    end
     local head = World.queue[1]
     local spot = Map.counter.queue[1]
-    if not head or head.state ~= "queue" or head.c ~= spot[1] or head.r ~= spot[2] then
+    local hasCustomer = head and head.state == "queue" and head.c == spot[1] and head.r == spot[2]
+
+    if cs.moving then
+        StepMove(cs, dt, 2.0)
+        if not cs.moving then cs.dir = "down" end
+    end
+
+    if not hasCustomer then
         World.checkoutT = 0
+        if not cs.moving then
+            cs.idleT = cs.idleT + dt
+            if cs.idleT >= 2.2 then
+                cs.idleT = 0
+                local altC = Map.IsWalkable(home[1] + 1, home[2]) and (home[1] + 1) or home[1]
+                local tc = (cs.c == home[1]) and altC or home[1]
+                if tc ~= cs.c then GoTo(cs, tc, home[2]) end
+            end
+        end
         return
     end
-    local staffed = PlayerAt(Map.counter.staff)
-    local clerk = State.HasClerk()
-    if not staffed and not clerk then return end
-    local need = staffed and Config.CHECKOUT_TIME or Config.CLERK_CHECKOUT_TIME
-    World.checkoutNeed = need * State.SpeedMult()
+
+    if cs.c ~= home[1] or cs.r ~= home[2] then
+        if not cs.moving then GoTo(cs, home[1], home[2]) end
+        return
+    end
+    cs.dir = "down"
+    cs.idleT = 0
+    World.checkoutNeed = State.CashierTime()
     World.checkoutT = World.checkoutT + dt
     if World.checkoutT < World.checkoutNeed then return end
     World.checkoutT = 0
+
     local fx, fy = Map.counter.c + 1.5, Map.counter.r - 0.6
     if head.intent == "buy" then
-        local bonus = 0
+        local bonus = 0.0
         local _, quality = State.BookInfo(head.book)
-        if head.type.id == "collector" and quality and quality.id >= Config.Q_HARD then
+        if (head.type.id == "bookworm" or head.type.id == "collector") and quality and quality.id >= Config.Q_HARD then
             bonus = Config.COLLECTOR_BONUS
         end
-        local got, repd = State.SellBook(head.book, bonus)
+        local got, repd = State.SellBook(head.book, bonus, head.fromCabinet)
         World.AddFloat(fx, fy, "+" .. got, "gold")
         if repd < 0 then
             World.AddFloat(fx, fy - 0.6, "口碑" .. repd, "red")
         elseif repd > 0 then
             World.AddFloat(fx, fy - 0.6, "口碑+" .. repd, "green")
+        end
+        if quality and quality.id >= Config.Q_SIGNED then
+            World.AddTip(Map.counter.c + 0.8, Map.counter.r - 0.9, math.max(2, math.floor(got * Config.TIP_RATE + 0.5)))
+            if head.type.id == "collector" then
+                World.Emit("collector_buy", head.x, head.y, quality.id)
+            end
         end
     else
         local got = State.RentBook(head.book)
@@ -646,6 +880,7 @@ local function UpdateCheckout(dt)
     Leave(head, "happy")
 end
 
+-- ---------------------------------------------------------------- 调饮师（常驻榨汁 + 端去座位）
 local function FindOrderFor(drinkId)
     for _, cust in ipairs(World.customers) do
         if cust.state == "sit" and not cust.drinkServed and not cust.drinkAssigned
@@ -656,141 +891,261 @@ local function FindOrderFor(drinkId)
     return nil
 end
 
-local function UpdateBar(dt)
-    local p = World.player
+local function UpdateBarista(dt)
+    if not Map.bar then return end
+    local b = World.barista
+    local home = Map.bar.staff
+    if not home then return end
+    if not b.active then
+        PlaceAt(b, home[1], home[2])
+        b.dir = "down"
+        b.state = "atBar"
+        b.carry = nil
+        b.carryFor = nil
+        b.carryUid = 0
+        b.idleT = 0
+        b.active = true
+    end
     World.dingT = World.dingT + dt
-    if p.carry or not PlayerAt(Map.bar.staff) then
-        World.brewT = 0
-        World.brewDrink = nil
+
+    if b.state == "delivering" then
+        if b.moving then StepMove(b, dt, Config.BARISTA_SPEED) end
+        local cust = b.carryFor
+        local valid = cust and cust.uid == b.carryUid and cust.state == "sit" and not cust.drinkServed
+        if not valid then
+            local other = FindOrderFor(b.carry)
+            if other then
+                RemoveFrom(World.orders, other)
+                other.drinkAssigned = true
+                b.carryFor, b.carryUid = other, other.uid
+                cust = other
+                local acc = Map.Nearest(Map.seats[cust.seat].adj, b.c, b.r)
+                if acc then GoTo(b, acc[1], acc[2]) end
+            else
+                b.carry, b.carryFor = nil, nil
+                b.state = "returning"
+                GoTo(b, home[1], home[2])
+                return
+            end
+        end
+        local chair = Map.seats[cust.seat].chair
+        if not b.moving or (Cheb(b.c, b.r, chair[1], chair[2]) <= 1 and Cheb(math.floor(b.x), math.floor(b.y), chair[1], chair[2]) <= 1) then
+            if Cheb(math.floor(b.x), math.floor(b.y), chair[1], chair[2]) <= 1 then
+                local got = State.Earn(State.DrinkPrice(b.carry), "drink")
+                State.data.stats.drinks = State.data.stats.drinks + 1
+                World.AddFloat(cust.x, cust.y - 1.2, "+" .. got, "gold")
+                World.Emit("deliver", cust.x, cust.y, b.carry)
+                World.Emit("coin", cust.x, cust.y - 0.6, 3)
+                Sfx("coin", 0.7)
+                cust.drinkServed = true
+                cust.timer = RandRange(Config.READ_TIME)
+                SetBubble(cust, nil)
+                b.carry, b.carryFor = nil, nil
+                b.state = "returning"
+                GoTo(b, home[1], home[2])
+            elseif not b.moving then
+                local acc = Map.Nearest(Map.seats[cust.seat].adj, b.c, b.r)
+                if acc then GoTo(b, acc[1], acc[2]) end
+            end
+        end
         return
     end
+
+    if b.state == "returning" then
+        if StepMove(b, dt, Config.BARISTA_SPEED) then
+            b.state = "atBar"
+            b.dir = "down"
+            b.idleT = 0
+        end
+        return
+    end
+
+    -- atBar
+    if b.moving then StepMove(b, dt, 2.0) end
     local order = World.orders[1]
     if not order then
         World.brewT = 0
         World.brewDrink = nil
+        if not b.moving then
+            b.idleT = b.idleT + dt
+            if b.idleT >= 2.2 then
+                b.idleT = 0
+                local altC = Map.IsWalkable(home[1] - 1, home[2]) and (home[1] - 1) or home[1]
+                local tc = (b.c == home[1]) and altC or home[1]
+                if tc ~= b.c then GoTo(b, tc, home[2]) end
+            end
+        end
         return
     end
+
+    if b.c ~= home[1] or b.r ~= home[2] then
+        if not b.moving then GoTo(b, home[1], home[2]) end
+        return
+    end
+    b.dir = "down"
+    b.idleT = 0
     local drink = Config.DRINKS[order.drink]
     if World.brewDrink ~= order.drink and World.brewT == 0 then
         Sfx("juicer", 0.6)
     end
     World.brewDrink = order.drink
-    World.brewNeed = drink.brew * State.SpeedMult()
+    World.lastBrewDrink = order.drink
+    World.brewNeed = drink.brew * State.BaristaMult()
     World.brewT = World.brewT + dt
     if World.brewT >= World.brewNeed then
         World.brewT = 0
         table.remove(World.orders, 1)
         order.drinkAssigned = true
-        p.carry = order.drink
-        p.carryFor = order
-        p.carryUid = order.uid
+        b.carry = order.drink
+        b.carryFor = order
+        b.carryUid = order.uid
         World.brewDrink = nil
         World.dingT = 0
         World.Emit("ding", Map.bar.c + 1.45, Map.bar.r - 0.7, order.drink)
         Sfx("ding", 0.8)
+        b.state = "delivering"
+        local acc = Map.Nearest(Map.seats[order.seat].adj, b.c, b.r)
+        if acc then GoTo(b, acc[1], acc[2]) end
     end
 end
 
-local function UpdateDelivery()
-    local p = World.player
-    if not p.carry then return end
-    local cust = p.carryFor
-    local valid = cust and cust.uid == p.carryUid and cust.state == "sit" and not cust.drinkServed
-    if not valid then
-        -- 原顾客走了：转给同款饮品的其他顾客，否则倒掉
-        local other = FindOrderFor(p.carry)
-        if other then
-            RemoveFrom(World.orders, other)
-            other.drinkAssigned = true
-            p.carryFor, p.carryUid = other, other.uid
-            cust = other
-        else
-            p.carry, p.carryFor = nil, nil
-            Toast("顾客走了 果汁浪费了")
-            return
-        end
-    end
-    local chair = Map.seats[cust.seat].chair
-    if Cheb(p.c, p.r, chair[1], chair[2]) <= 1 and Cheb(math.floor(p.x), math.floor(p.y), chair[1], chair[2]) <= 1 then
-        local got = State.Earn(State.DrinkPrice(p.carry), "drink")
-        State.data.stats.drinks = State.data.stats.drinks + 1
-        World.AddFloat(cust.x, cust.y - 1.2, "+" .. got, "gold")
-        World.Emit("deliver", cust.x, cust.y, p.carry)
-        World.Emit("coin", cust.x, cust.y - 0.6, 3)
-        Sfx("coin", 0.7)
-        cust.drinkServed = true
-        cust.timer = RandRange(Config.READ_TIME)
-        SetBubble(cust, nil)
-        p.carry, p.carryFor = nil, nil
-    end
-end
-
--- ---------------------------------------------------------------- 提示
-local function ComputeHint()
-    local p = World.player
-    local ht = World.hintTarget
-    ht.kind, ht.idx = nil, 0
-    if World.phase ~= "open" then
-        World.hint = "closing"
-        return
-    end
-    if p.carry and p.carryFor and p.carryFor.seat then
-        World.hint = "deliver"
-        ht.kind, ht.idx = "seat", p.carryFor.seat
-        return
-    end
-    if #World.queue > 0 and not State.HasClerk() and not PlayerAt(Map.counter.staff) then
-        World.hint = "queue"
-        ht.kind = "counter"
-        return
-    end
-    if #World.orders > 0 and not p.carry and not PlayerAt(Map.bar.staff) then
-        World.hint = "brew"
-        ht.kind = "bar"
-        return
-    end
-    if State.InvTotal() > 0 and State.TotalEmptySlots() > 0 then
-        World.hint = "stock"
-        for i = 1, State.ShelvesUnlocked() do
-            if State.ShelfEmptyCount(i) > 0 then
-                ht.kind, ht.idx = "shelf", i
-                break
+-- ---------------------------------------------------------------- 店长（自动补货 + 巡店）
+local function FindRestockShelf(pc, pr)
+    if State.InvTotal() <= 0 then return nil, nil end
+    local best, bestAcc, bestD = nil, nil, math.huge
+    for i = 1, Map.SHELF_CAP do
+        if Map.shelves[i] and State.ShelfUnlocked(i) and State.ShelfMode(i) ~= "manual" and State.ShelfEmptyCount(i) > 0 then
+            local acc = Map.Nearest(Map.shelves[i].access, pc, pr)
+            if acc then
+                local d = math.abs(acc[1] - pc) + math.abs(acc[2] - pr)
+                if d < bestD then best, bestAcc, bestD = i, acc, d end
             end
         end
+    end
+    return best, bestAcc
+end
+
+local function UpdateManager(dt)
+    local p = World.player
+    local speed = Config.PLAYER_SPEED * State.StaminaSpeed()
+
+    if p.state == "toStock" then
+        if StepMove(p, dt, speed) then
+            local i = p.targetShelf
+            p.dir = (Map.shelves[i] and Map.shelves[i].r < p.r) and "up" or "down"
+            local placed = i and State.FillShelf(i, State.StaminaCarry(), false) or 0
+            if placed > 0 then
+                local s = Map.shelves[i]
+                World.Emit("stock", s.c + 1, s.r, placed)
+                World.AddFloat(s.c + 1, s.r - 0.5, "+" .. placed .. "本", "blue")
+                Sfx("stock", 0.65)
+            end
+            p.carryBooks = 0
+            p.targetShelf = nil
+            p.state = "idle"
+            p.idleT = 0
+        end
+        return
+    end
+
+    local nextShelf, nextAcc = FindRestockShelf(p.c, p.r)
+    if nextShelf and nextAcc then
+        p.state = "toStock"
+        p.targetShelf = nextShelf
+        p.carryBooks = math.min(State.StaminaCarry(), math.min(State.ShelfEmptyCount(nextShelf), State.InvTotal()))
+        if not GoTo(p, nextAcc[1], nextAcc[2]) then
+            p.state = "idle"
+            p.carryBooks = 0
+        end
+        return
+    end
+
+    if p.state == "patrol" then
+        if StepMove(p, dt, speed * 0.72) then
+            p.state = "idle"
+            p.dir = "down"
+            p.idleT = 0
+        end
+        return
+    end
+
+    p.idleT = p.idleT + dt
+    if p.idleT >= 1.8 then
+        p.idleT = 0
+        local pts = (Map.PatrolPoints and Map.PatrolPoints()) or PATROL_FALLBACK
+        if #pts > 0 then
+            p.patrolIdx = (p.patrolIdx % #pts) + 1
+            local pt = pts[p.patrolIdx]
+            if pt[1] ~= p.c or pt[2] ~= p.r then
+                if GoTo(p, pt[1], pt[2]) then p.state = "patrol" end
+            else
+                p.patrolIdx = (p.patrolIdx % #pts) + 1
+                pt = pts[p.patrolIdx]
+                if GoTo(p, pt[1], pt[2]) then p.state = "patrol" end
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 提示 / 小费超时
+local function ComputeHint()
+    local ht = World.hintTarget
+    ht.kind, ht.idx = nil, 0
+    if World.buildMode or World.phase == "setup" then
+        World.hint = "setup"
+        return
+    elseif World.phase == "closing" then
+        World.hint = "closing"
+        return
+    elseif World.phase == "night" then
+        World.hint = "night"
         return
     end
     if State.BooksOnShelves() == 0 and State.InvTotal() == 0 then
         World.hint = "empty"
         return
     end
-    World.hint = "move"
-end
-
--- ---------------------------------------------------------------- 营业日
-local function CloseStore()
-    for i = #World.customers, 1, -1 do
-        local cust = World.customers[i]
-        if cust.book then State.ReturnBook(cust.shelf, cust.slot, cust.book) end
-        cust.book = nil
-        pool[#pool + 1] = cust
-        World.customers[i] = nil
+    if State.HasDeliverableOrder() then
+        World.hint = "order"
+        return
     end
-    for i = #World.queue, 1, -1 do World.queue[i] = nil end
-    for i = #World.orders, 1, -1 do World.orders[i] = nil end
-    for i = 1, #Map.seats do World.seatOcc[i] = nil end
-    for i = 1, #Map.shelves do World.reserved[i] = {} end
-    World.player.carry, World.player.carryFor = nil, nil
-    World.phase = "closed"
-    State.RecordDayRevenue(State.TodayRevenue())
-    print(string.format("[World] 第%d天打烊", State.data.day))
-    if World.cb.onDayEnd then World.cb.onDayEnd() end
+    World.hint = "auto"
 end
 
--- 「开店」：进入下一天
+-- ---------------------------------------------------------------- 营业日（非阻塞 4 秒夜渡）
+local function CloseStore()
+    local d = State.data
+    local prevRev = (d.dayHistory and d.dayHistory[1]) and d.dayHistory[1].rev or nil
+    ClearTransientCustomers()
+
+    local rev = State.TodayRevenue()
+    State.RecordDayRevenue(rev)
+    local td = d.today
+    local pct = (prevRev and prevRev > 0) and math.floor((rev - prevRev) / prevRev * 100 + 0.5) or nil
+    World.lastReport = {
+        day = d.day,
+        rev = rev,
+        pct = pct,
+        sell = td.sell or 0,
+        rent = td.rent or 0,
+        drink = td.drink or 0,
+        seat = td.seat or 0,
+        order = td.order or 0,
+        tip = td.tip or 0,
+        spent = td.spent or 0,
+        rep = td.rep or 0,
+        served = td.served or 0,
+        lost = td.lost or 0,
+    }
+    World.phase = "night"
+    World.nightT = 0
+    print(string.format("[World] 第%d天打烊 营收¥%d", d.day, rev))
+    if World.cb.onDayEnd then World.cb.onDayEnd(World.lastReport) end
+end
+
 function World.StartNextDay()
     local returned = State.StartNextDay()
     World.Reset()
-    -- 防卡死：书和钱都没了时送一袋旧书
     local cheapest = Config.BOXES[1].cost
     if State.BooksOnShelves() + State.InvTotal() + #State.data.rentals == 0 and State.data.coins < cheapest then
         for _ = 1, 3 do
@@ -802,7 +1157,6 @@ function World.StartNextDay()
     end
 end
 
--- 当前营业钟点（整 10 分钟），返回 hour, minute
 function World.Clock()
     local d = State.data
     local frac = math.min(1, d.dayTime / Config.DAY_LENGTH)
@@ -810,15 +1164,76 @@ function World.Clock()
     return Config.OPEN_HOUR + mins // 60, mins % 60
 end
 
+local function UpdatePedestrians(dt)
+    if World.phase == "open" then
+        pedSpawnT = pedSpawnT - dt
+        if pedSpawnT <= 0 then
+            pedSpawnT = 4.0 + math.random() * 4.0
+            for i = 1, MAX_PEDS do
+                local ped = World.pedestrians[i]
+                if not ped.active then
+                    ped.active = true
+                    local fromLeft = math.random() < 0.5
+                    ped.x = fromLeft and -0.5 or (Map.COLS + 0.5)
+                    ped.y = 25.8 + math.random() * 1.1
+                    ped.vx = (fromLeft and 1 or -1) * (1.8 + math.random() * 0.7)
+                    ped.dir = fromLeft and "right" or "left"
+                    ped.anim = 0
+                    ped.turnIn = (math.random() < 0.30) and (#World.customers < MaxCustomers())
+                    ped.turned = false
+                    ped.targetDoorX = 8.4 + math.random() * 1.2
+                    ped.pal.h = Pick(Config.HAIR_COLORS)
+                    ped.pal.s = Pick(Config.SKIN_COLORS)
+                    ped.pal.c = Pick(Config.SHIRT_COLORS)
+                    ped.pal.p = Pick(Config.PANTS_COLORS)
+                    ped.pal.a = ped.pal.c
+                    ped.pal._ready = nil
+                    break
+                end
+            end
+        end
+    end
+    for i = 1, MAX_PEDS do
+        local ped = World.pedestrians[i]
+        if ped.active then
+            ped.anim = ped.anim + dt * 5
+            if not ped.turned then
+                ped.x = ped.x + ped.vx * dt
+                if ped.turnIn and math.abs(ped.x - ped.targetDoorX) < 0.25 and World.phase == "open" then
+                    ped.turned = true
+                    ped.dir = "up"
+                elseif ped.x < -1.2 or ped.x > Map.COLS + 1.2 then
+                    ped.active = false
+                end
+            else
+                ped.y = ped.y - 2.2 * dt
+                if ped.y <= 24.4 then
+                    ped.active = false
+                    if World.phase == "open" then Spawn() end
+                end
+            end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------- 主循环
 function World.Update(dt)
-    if World.paused or World.phase == "closed" then return end
+    if World.paused then return end
     World.time = World.time + dt
-    local p = World.player
     local d = State.data
+    if World.buildMode then
+        World.tapMark.t = World.tapMark.t + dt
+        ComputeHint()
+        return
+    end
+    UpdatePedestrians(dt)
 
-    -- 营业时间
-    if World.phase == "open" then
+    if World.phase == "setup" then
+        UpdateManager(dt)
+        World.tapMark.t = World.tapMark.t + dt
+        ComputeHint()
+        return
+    elseif World.phase == "open" then
         d.dayTime = d.dayTime + dt
         if d.dayTime >= Config.DAY_LENGTH then
             d.dayTime = Config.DAY_LENGTH
@@ -837,14 +1252,20 @@ function World.Update(dt)
             CloseStore()
             return
         end
+    elseif World.phase == "night" then
+        World.nightT = World.nightT + dt
+        UpdateManager(dt)
+        if World.nightT >= Config.NIGHT_FADE_SEC then
+            World.StartNextDay()
+        end
+        ComputeHint()
+        return
     end
 
-    -- 店主
-    if p.moving then
-        if StepMove(p, dt, Config.PLAYER_SPEED) then World.Arrive() end
-    end
+    UpdateManager(dt)
+    UpdateCashier(dt)
+    UpdateBarista(dt)
 
-    -- 顾客
     for _, cust in ipairs(World.customers) do UpdateCustomer(cust, dt) end
     for i = #World.customers, 1, -1 do
         local cust = World.customers[i]
@@ -854,11 +1275,15 @@ function World.Update(dt)
         end
     end
 
-    UpdateCheckout(dt)
-    UpdateBar(dt)
-    UpdateDelivery()
+    for idx, tp in ipairs(World.tips) do
+        if tp.active then
+            tp.t = tp.t + dt
+            if tp.t >= Config.TIP_TIMEOUT then
+                World.ClaimTip(idx, true)
+            end
+        end
+    end
 
-    -- 飘字 / 点击标记
     for _, f in ipairs(World.floats) do
         if f.active then
             f.t = f.t + dt

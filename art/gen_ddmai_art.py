@@ -38,8 +38,19 @@ BATCHES = {
     "P1": ["B", "K", "D", "C1", "C2", "C3", "C4", "C5"],
     "P2": ["BG", "BR", "S1", "S2"],
     "P3": ["U1", "U2", "I1", "I2", "I3"],
+    "V2": ["T1", "T2", "T3", "T4", "T5", "S3", "U4", "U5", "I5", "I6", "K2"],
 }
 BATCHES["all"] = BATCHES["P1"] + BATCHES["P2"] + BATCHES["P3"]
+
+SINGLE_ID_MAP = {
+    "scene_bg": "BG",
+    "scene_brick": "BR",
+    "tile_floor_wood": "T1",
+    "tile_floor_cafe": "T2",
+    "tile_wall_plaster": "T3",
+    "tile_wall_wainscot": "T4",
+    "tile_street": "T5",
+}
 
 SINGLE_EXTRA_EN = {
     "BG": (
@@ -52,7 +63,14 @@ SINGLE_EXTRA_EN = {
         "Seamless tileable texture in both horizontal and vertical directions, flat orthographic front view, dark ink "
         "mortar lines, deep walnut-brown bricks, low contrast, no cast shadow, no borders, no text."
     ),
+    "T1": "Seamless tileable in both horizontal and vertical directions, opaque full-bleed texture, bright warm honey oak wood planks, low contrast, no grid lines, no borders, no cast shadow, no text.",
+    "T2": "Seamless tileable in both horizontal and vertical directions, opaque full-bleed texture, bright cream and light mint checkerboard tiles, low contrast, no borders, no cast shadow, no text.",
+    "T3": "Seamless tileable in both horizontal and vertical directions, opaque full-bleed texture, flat front view, warm cream plaster with faint vertical wallpaper stripes, low contrast, no borders, no text.",
+    "T4": "Seamless tileable in both horizontal and vertical directions, opaque full-bleed texture, flat front view, bright honey walnut wood wainscoting panels, low contrast, no borders, no text.",
+    "T5": "Seamless tileable in both horizontal and vertical directions, opaque full-bleed texture, top-down sunny stone sidewalk pavement tiles, low contrast, no borders, no cast shadow, no text.",
 }
+
+V2_TRANSPARENT_SHEETS = {"S3", "U4", "U5", "I5", "I6", "K2"}
 
 GUIDE_PREFIX = (
     "Use the attached reference image strictly as an exact spatial layout, grid alignment, silhouette position, and "
@@ -146,9 +164,11 @@ def build_tasks(assets):
     tasks = {}
 
     for single in assets["singles"]:
-        sid = "BG" if single["name"] == "scene_bg" else "BR"
+        sid = SINGLE_ID_MAP.get(single["name"])
+        if not sid:
+            continue
         anchor_en = ANCHOR[single["class"]][1]
-        prompt = f"{anchor_en}. {single['prompt_en']}. {SINGLE_EXTRA_EN[sid]}"
+        prompt = f"{anchor_en}. {single['prompt_en']}. {SINGLE_EXTRA_EN.get(sid, '')}"
         guide = (ROOT / single["guide"]) if single.get("guide") else None
         if guide:
             prompt = GUIDE_PREFIX + prompt
@@ -176,12 +196,30 @@ def build_tasks(assets):
                 "; every card's center window MUST be filled completely with flat solid neutral grey (#808080) with "
                 "sharp rectangular inner border and no artwork or text inside the window"
             )
+        if sid == "K2":
+            extra_en += (
+                "; row 1 column 2 (foil_q5) and row 1 column 3 (leather_q6) are rectangular book frames whose large center "
+                "windows MUST be filled with opaque flat mid grey (#808080) with a clean rectangular inner border and no artwork inside"
+            )
+        is_trans = sid in V2_TRANSPARENT_SHEETS
         _, anti_en = anti(rows, cols)
+        if is_trans:
+            anti_en = (
+                f"Strictly arranged in a {rows} rows x {cols} columns uniform invisible grid at the exact cell positions "
+                f"specified above; each item centered inside its cell occupying 72-78% of the cell, generous empty margin "
+                f"between items, not touching edges; TRUE transparent alpha background (RGBA PNG, alpha = 0 everywhere outside items), "
+                f"NO checkerboard pattern, NO gray-and-white transparency grid, NO solid white or colored background, "
+                f"NO drawn grid lines, NO borders, NO dividing boxes, NO drop shadows, NO cast shadows, NO text, NO numbers"
+            )
         cell_lines = []
         for c in sh["cells"]:
             r, col = c["cell"]
             if c.get("empty"):
-                cell_lines.append(f"row {r} column {col}: empty (pure flat white #FFFFFF)")
+                cell_lines.append(
+                    f"row {r} column {col}: empty (completely transparent alpha = 0)"
+                    if is_trans
+                    else f"row {r} column {col}: empty (pure flat white #FFFFFF)"
+                )
             else:
                 cell_lines.append(f"row {r} column {col}: {c['prompt_en']}")
         prompt = (
@@ -263,7 +301,7 @@ def run_task(task, api_key, force=False):
 
 def main():
     parser = argparse.ArgumentParser(description="Generate source sheets via video.ddmai.cc gpt-image-2.6")
-    parser.add_argument("--batch", choices=["P1", "P2", "P3", "all"], default="P1")
+    parser.add_argument("--batch", choices=["P1", "P2", "P3", "V2", "all"], default="P1")
     parser.add_argument("--only", help="Comma-separated IDs, e.g. B,K,C1")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--force", action="store_true", help="Overwrite existing files in art/src/")

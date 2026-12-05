@@ -40,10 +40,11 @@ local function RunBot(seconds)
 end
 
 -- ---------------- 画面 ----------------
--- 1 上午营业：多加几本好书让书虫也有得挑
+-- 1 上午营业：用迁移标准布景开店以便演示店内全自动经营与弹窗
+State.Load({ version = 3, coins = 500, stats = { earned = 1200 } })
+World.Reset()
 for t = 1, 8 do State.InvAdd(State.MakeKey(t + 4, (t % 3) + 3), 1) end
-State.data.upgrades.seat = 2
-State.data.upgrades.shelf = 2
+for i = 1, 2 do State.FillShelf(i, 4, true) end
 RunBot(28)
 Shot("01_morning")
 
@@ -76,6 +77,31 @@ State.data.dayTime = Config.DAY_LENGTH * 0.86
 RunBot(4)
 Shot("04_dusk_lamps")
 
+local function WaitCard(fx, idx)
+    local g = 0
+    while not fx.cards[idx].revealed and g < 600 do
+        g = g + 1
+        Step(1 / 30)
+    end
+    assert(fx.cards[idx].revealed, "WaitCard timeout idx=" .. tostring(idx))
+end
+
+local function WaitBoxDone(fx)
+    local g = 0
+    while not fx.done and g < 600 do
+        g = g + 1
+        Step(1 / 30)
+        if H.showcase:IsActive() then
+            Step(1.5)
+            H.showcase:Render(H.vg)
+            local ok = H.showcase.hits.collect
+            H.showcase.props.onClick(H.showcase, { x = ok.x + 2, y = ok.y + 2 })
+            if H.showcase:IsActive() then H.showcase:Close() fx:AdvanceReveal() end
+        end
+    end
+    assert(fx.done, "WaitBoxDone timeout")
+end
+
 -- 5 开盲盒：蓄力（签名在里面 → 金色）
 local results = {
     { key = State.MakeKey(3, 3), isNew = false },
@@ -89,22 +115,22 @@ Shot("05_box_charge", boxfx)
 Step(0.4)
 Shot("06_box_burst", boxfx)
 -- 7 精装翻开 + 签名翻牌前颤抖漏光
-while not boxfx.cards[2].revealed do Step(1 / 30) end
+WaitCard(boxfx, 2)
 Step(0.15)
 Shot("07_box_hardcover", boxfx)
 -- 8 签名揭晓
-while not boxfx.cards[3].revealed do Step(1 / 30) end
+WaitCard(boxfx, 3)
 Step(0.35)
-Shot("08_box_signed", boxfx)
+Shot("08_box_signed", H.showcase:IsActive() and H.showcase or boxfx)
 -- 9 结束（按钮）
-while not boxfx.done do Step(1 / 30) end
+WaitBoxDone(boxfx)
 Step(0.6)
 Shot("09_box_done", boxfx)
 boxfx:Close()
 
 -- 10 盗版开盒结果（反差）
 boxfx:Play(1, { { key = "4:1", isNew = true }, { key = "6:2", isNew = false }, { key = "7:1", isNew = false } })
-while not boxfx.done do Step(1 / 30) end
+WaitBoxDone(boxfx)
 Step(0.1)
 Shot("10_box_pirate", boxfx)
 boxfx:Close()
@@ -121,29 +147,33 @@ Hud.CloseModal()
 Hud.OpenUpgrade()
 Shot("13_upgrade")
 Hud.CloseModal()
--- 打烊结算
+-- 打烊结算（v2 不阻塞直接自动推进天数，随后手动唤起昨日简报）
+local day0 = State.data.day
 State.data.dayTime = Config.DAY_LENGTH
-for _ = 1, 60 * 40 do
+for _ = 1, 60 * 10 do
     H.updateFn("Update", H.ev)
-    if World.phase == "closed" then break end
+    if State.data.day > day0 then break end
 end
-Step(0.5)
+if World.lastReport then Hud.OpenSummary(World.lastReport) end
+Step(0.3)
 Shot("14_summary")
 
--- 15 封面合集：20 书名 × 5 品质
+-- 15 封面合集：20 书名 × 6 品质
 local Sprites = require("render/Sprites")
 local Pix = H.Pix
+local COV_HDR_OPT = { bold = true }
+local COV_MINI_OPT = { noFx = true }
 Rec.Begin()
 Pix.Rect(H.vg, 0, 0, H.SW, H.SH, { 30, 22, 18, 255 })
-for q = 1, 5 do
-    Pix.Text(H.vg, 64 + (q - 1) * 58 + 12, 8, Config.QUALITIES[q].name, 12, { 244, 232, 200, 255 }, NVG_ALIGN_CENTER)
+for q = 1, 6 do
+    Pix.UiText(H.vg, 52 + (q - 1) * 50 + 12, 8, Config.QUALITIES[q].name, 11, { 244, 232, 200, 255 }, "center", COV_HDR_OPT)
 end
 for t = 1, #Config.TITLES do
-    local y = 26 + (t - 1) * 37
+    local y = 28 + (t - 1) * 37
     Pix.Text(H.vg, 8, y + 10, string.format("%02d", t), 12, { 200, 184, 154, 255 })
-    for q = 1, 5 do
-        local x = 64 + (q - 1) * 58
-        Sprites.Cover(H.vg, State.MakeKey(t, q), x, y, 24, 32, 0)
+    for q = 1, 6 do
+        local x = 52 + (q - 1) * 50
+        Sprites.Book3D(H.vg, State.MakeKey(t, q), x, y, 22, 30, COV_MINI_OPT)
     end
 end
 Rec.Save(OUT .. "15_covers.cmd", H.SW, H.SH)
@@ -172,6 +202,106 @@ Shot("19_redeem")
 ClickModal("tab", 4)
 Shot("20_leaderboard")
 Hud.CloseModal()
+
+-- 21~28 V2 六档精装书材质 / 开盒展示台 / 全屏殿堂预览
+for q = 1, 4 do
+    local res = { { key = State.MakeKey(q + 1, 1), isNew = false }, { key = State.MakeKey(q + 2, math.max(1, q - 1)), isNew = false },
+        { key = State.MakeKey(q, q), isNew = true } }
+    boxfx:Play(math.min(3, q), res)
+    WaitBoxDone(boxfx)
+    Step(0.35)
+    Shot(string.format("2%d_book_q%d", q, q), boxfx)
+    boxfx:Close()
+end
+-- 25~26 Q5 烫金 / Q6 典藏 展示台高光态
+local PRE_OPT_56 = { yaw = 0, t = 0.35, glow = 1, signProg = 1 }
+for q = 5, 6 do
+    local key = State.MakeKey(q, q)
+    Rec.Begin()
+    Pix.Rect(H.vg, 0, 0, H.SW, H.SH, { 18, 12, 22, 255 })
+    nvgBeginPath(H.vg)
+    nvgEllipse(H.vg, H.SW / 2, 460, 150, 32)
+    nvgFillColor(H.vg, nvgRGBA(72, 54, 42, 255))
+    nvgFill(H.vg)
+    Sprites.Book3D(H.vg, key, H.SW / 2 - 58, 220, 116, 160, PRE_OPT_56)
+    Pix.UiText(H.vg, H.SW / 2, 160, Config.QUALITIES[q].name .. " · " .. Config.TITLES[q].name, 22, { 255, 240, 200, 255 }, "center", COV_HDR_OPT)
+    Rec.Save(OUT .. string.format("2%d_book_q%d.cmd", q, q), H.SW, H.SH)
+    shots[#shots + 1] = string.format("2%d_book_q%d", q, q)
+    print(string.format("[preview] 2%d_book_q%d", q, q))
+end
+-- 27~28 Showcase 全屏殿堂 (Q5 签名 & Q6 典藏)
+for idx, q in ipairs({ 5, 6 }) do
+    local name = idx == 1 and "27_showcase_q5" or "28_showcase_q6"
+    H.showcase:PlayBook(State.MakeKey(q * 2, q), true)
+    Step((q == 6) and 1.8 or 1.0)
+    Shot(name, H.showcase)
+    H.showcase:Close()
+end
+
+-- 29~36 V3 精致 UI 双通路预览（Art.enabled=false 纯平滑程序画 vs true 贴图）
+local Art = require("render/Art")
+local prevArt = Art.enabled
+Art.enabled = false
+Art._Reset()
+Hud.CloseModal()
+State.data.coins = 12480
+State.data.rep = 86
+World.phase = "open"
+State.data.dayTime = Config.DAY_LENGTH * 0.35
+Step(0.3)
+Shot("29_v3_hud_proc")
+Hud.OpenShop() Step(0.25) Shot("30_v3_shop_proc") Hud.CloseModal()
+Hud.OpenBooks() Step(0.25) Shot("31_v3_books_proc") Hud.CloseModal()
+Hud.OpenUpgrade() ClickModal("tab", 3) Step(0.25) Shot("32_v3_expand_proc") Hud.CloseModal()
+Hud.OpenLevel() Step(0.25) Shot("33_v3_level_proc") Hud.CloseModal()
+Hud.OpenSettings() Step(0.25) Shot("34_v3_more_proc") Hud.CloseModal()
+
+Art.enabled = prevArt
+Art._Reset()
+Step(0.3)
+Shot("35_v3_hud_art")
+Hud.OpenShop() Step(0.25) Shot("36_v3_shop_art") Hud.CloseModal()
+
+-- 37~39 V5 自由建造与高清光影场景预览（空毛坯房 / 建造装修模式 / 全区满布景+顾客）
+local Camera = H.Camera
+State.Load(nil)
+World.Reset()
+Camera.Reset()
+Step(0.3)
+Shot("37_v5_empty_starter")
+
+State.data.coins = 500
+Hud.EnterBuildMode()
+Hud._ClickDockKind("tab", 1)
+Hud._ClickDockKind("item", 1)
+Step(0.1)
+Shot("38_v5_build_mode")
+Hud._ClickBuildKind("cancel", 1)
+Hud.ExitBuildMode(true)
+
+State.Load({
+    version = 3,
+    coins = 1200,
+    stats = { earned = 5000 },
+    zones = { front = true, reading = true, gallery = true, corridor = true },
+    cabinets = { "1:6", "3:5", "9:6", "14:5" },
+})
+State.data.tutorialStep = 3
+State.SyncLevel()
+World.Reset()
+World.phase = "open"
+State.data.dayTime = Config.DAY_LENGTH * 0.28
+for t = 1, 20 do State.InvAdd(State.MakeKey(t, (t % 5) + 1), 3) end
+for i = 1, Map.SHELF_CAP do
+    if Map.shelves[i] then
+        State.FillShelf(i, 4, true)
+    end
+end
+for _ = 1, 10 do World.Spawn() end
+Step(1.5)
+Camera.SetState(56, 138, 3.5)
+Step(0.1)
+Shot("39_v5_decorated_hd")
 
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))

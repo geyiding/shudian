@@ -221,6 +221,9 @@ def add_outline(rgba, color_rgb):
 
 def mode_color(pixels_rgba):
     flat = pixels_rgba.reshape(-1, 4)
+    opaque = flat[flat[:, 3] > 128]
+    if len(opaque) > 0:
+        flat = opaque
     packed = (
         (flat[:, 0].astype(np.int64) << 24)
         | (flat[:, 1].astype(np.int64) << 16)
@@ -237,17 +240,35 @@ def flatten_nine(rgba, nine):
     h, w, _ = rgba.shape
     arr = rgba.copy()
     if w - l - r > 0 and h - t - b > 0:
-        arr[t:h - b, l:w - r] = mode_color(arr[t:h - b, l:w - r])
+        mc = mode_color(arr[t:h - b, l:w - r])
+        mask = arr[t:h - b, l:w - r, 3] > 128
+        arr[t:h - b, l:w - r][mask] = mc
     if w - l - r > 0:
         for y in range(t):
-            arr[y, l:w - r] = mode_color(arr[y:y + 1, l:w - r])
+            row = arr[y:y + 1, l:w - r]
+            if np.any(row[..., 3] > 128):
+                mc = mode_color(row)
+                rmask = row[..., 3] > 128
+                row[rmask] = mc
         for y in range(h - b, h):
-            arr[y, l:w - r] = mode_color(arr[y:y + 1, l:w - r])
+            row = arr[y:y + 1, l:w - r]
+            if np.any(row[..., 3] > 128):
+                mc = mode_color(row)
+                rmask = row[..., 3] > 128
+                row[rmask] = mc
     if h - t - b > 0:
         for x in range(l):
-            arr[t:h - b, x] = mode_color(arr[t:h - b, x:x + 1])
+            col = arr[t:h - b, x:x + 1]
+            if np.any(col[..., 3] > 128):
+                mc = mode_color(col)
+                cmask = col[..., 3] > 128
+                col[cmask] = mc
         for x in range(w - r, w):
-            arr[t:h - b, x] = mode_color(arr[t:h - b, x:x + 1])
+            col = arr[t:h - b, x:x + 1]
+            if np.any(col[..., 3] > 128):
+                mc = mode_color(col)
+                cmask = col[..., 3] > 128
+                col[cmask] = mc
     return arr
 
 
@@ -417,15 +438,52 @@ def trim_alpha(rgba, remove_bg, cell_size):
     cw, ch = cell_size
     if remove_bg == "none":
         return rgba, warns
-    ys, xs = np.nonzero(rgba[..., 3] > 0)
+    ys, xs = np.nonzero(rgba[..., 3] > 20)
+    if len(xs) == 0:
+        ys, xs = np.nonzero(rgba[..., 3] > 0)
     if len(xs) == 0:
         warns.append("去背景后全透明")
         return rgba, warns
     x0, x1 = int(xs.min()), int(xs.max()) + 1
     y0, y1 = int(ys.min()), int(ys.max()) + 1
-    if x0 < 2 or y0 < 2 or (cw - x1) < 2 or (ch - y1) < 2:
+    if x0 < 1 or y0 < 1 or (cw - x1) < 1 or (ch - y1) < 1:
         warns.append("可能粘连 / 被裁")
     return rgba[y0:y1, x0:x1], warns
+
+
+def compute_adaptive_grid(sheet_rgba, rows, cols):
+    """按零透明度谷值自适应寻找 rows×cols 裁切框，防止偏出均分线的素材被裁断。"""
+    h, w, _ = sheet_rgba.shape
+    mask = sheet_rgba[..., 3] > 20
+    rs = mask.sum(axis=1)
+    y_splits = [0]
+    win_y = max(24, int(h * 0.12))
+    for k in range(1, rows):
+        mid = int(round(k * h / rows))
+        lo, hi = max(y_splits[-1] + 16, mid - win_y), min(h - 16, mid + win_y)
+        win = rs[lo:hi]
+        zeros = np.where(win == 0)[0]
+        y_cut = (lo + int(np.median(zeros))) if len(zeros) else (lo + int(np.argmin(win)))
+        y_splits.append(y_cut)
+    y_splits.append(h)
+
+    boxes = {}
+    win_x = max(24, int(w * 0.14))
+    for r in range(rows):
+        y0, y1 = y_splits[r], y_splits[r + 1]
+        cs = mask[y0:y1, :].sum(axis=0)
+        x_splits = [0]
+        for k in range(1, cols):
+            mid = int(round(k * w / cols))
+            lo, hi = max(x_splits[-1] + 16, mid - win_x), min(w - 16, mid + win_x)
+            win = cs[lo:hi]
+            zeros = np.where(win == 0)[0]
+            x_cut = (lo + int(np.median(zeros))) if len(zeros) else (lo + int(np.argmin(win)))
+            x_splits.append(x_cut)
+        x_splits.append(w)
+        for c in range(cols):
+            boxes[(r + 1, c + 1)] = (x_splits[c], y0, x_splits[c + 1], y1)
+    return boxes
 
 
 def save_png(rgba, out_path, is_pixel, has_pngquant, has_oxipng):
@@ -529,7 +587,7 @@ def process_pixel_or_art(cell_rgba, cls_cfg, item, size, palette_rgb, palette_ok
     if outline:
         out = add_outline(out, hex_to_rgb(outline))
 
-    if item.get("flattenCenter") and item.get("nine"):
+    if is_pixel and item.get("flattenCenter") and item.get("nine"):
         out = flatten_nine(out, item["nine"])
 
     return out, warns
@@ -772,17 +830,23 @@ def main():
         sw, sh_h = sheet_img.size
         cols, rows = sh["grid"]
         sh_cls = sh["class"]
+        sheet_arr = np.array(sheet_img)
+        has_true_alpha = int(sheet_arr[0, 0, 3]) == 0 and np.mean(sheet_arr[..., 3] == 0) > 0.15
+        adaptive_boxes = compute_adaptive_grid(sheet_arr, rows, cols) if (sh.get("phase") == "v2" and has_true_alpha) else None
 
         for c in sh["cells"]:
             r_idx, c_idx = c["cell"]
-            x0 = int(round((c_idx - 1) * sw / cols))
-            x1 = int(round(c_idx * sw / cols))
-            y0 = int(round((r_idx - 1) * sh_h / rows))
-            y1 = int(round(r_idx * sh_h / rows))
+            if adaptive_boxes is not None:
+                x0, y0, x1, y1 = adaptive_boxes[(r_idx, c_idx)]
+            else:
+                x0 = int(round((c_idx - 1) * sw / cols))
+                x1 = int(round(c_idx * sw / cols))
+                y0 = int(round((r_idx - 1) * sh_h / rows))
+                y1 = int(round(r_idx * sh_h / rows))
             cell_rgba = np.array(sheet_img.crop((x0, y0, x1, y1)))
 
             if c.get("empty"):
-                non_w = (~is_near_white(cell_rgba[..., :3], tol=24)) & (cell_rgba[..., 3] > 0)
+                non_w = (~is_near_white(cell_rgba[..., :3], tol=24)) & (cell_rgba[..., 3] > 20)
                 if np.sum(non_w) > 16:
                     msg = f"{sid} cell[{r_idx},{c_idx}]: 留空格被画了东西"
                     all_warnings.append(msg)

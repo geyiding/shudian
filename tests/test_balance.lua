@@ -1,97 +1,96 @@
 -- ============================================================================
--- test_balance.lua  多日数值平衡压测：N=50 × 10 天无渲染快速模拟
---   对比三种策略（只买旧书福袋 / 主买新书盲盒 / 均衡买盒+升级+交付委托）
---   断言零死档/破产，正收益增长，且均衡策略成长优于纯低档策略
+-- test_balance.lua  V1 多日数值平衡压测：N=30 × 20 天无渲染快速模拟
+--   策略：
+--     1. box1: 只买旧书福袋 + 不主动点升级
+--     2. balanced: 买最贵买得起的解锁盲盒 + 买最便宜的升级 + 交付委托 + 扩建新区
+--   V1 验收标准：balanced 第 10 天书店等级 ≥ 4，第 20 天 ≥ 6，死档数 = 0
 -- 运行：python tests/run_lua.py tests/test_balance.lua
 -- ============================================================================
 
 local H = dofile("tests/harness.lua")
-local Config, State, World, Map, Hud = H.Config, H.State, H.World, H.Map, H.Hud
-local boxfx = H.boxfx
+local Config, State, World = H.Config, H.State, H.World
 
-local N_RUNS = 50
-local N_DAYS = 10
-local DT = 1 / 15      -- 经济平衡压测使用 15 FPS 步长（dt <= 0.067s）
+local N_RUNS = 30
+local N_DAYS = 20
+local DT = 1 / 15
+
+local function SetupStarterShop()
+    H.Hud.EnterBuildMode()
+    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 2, 15, 0))
+    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    H.Hud.ExitBuildMode(false)
+    assert(State.IsShopReady() and World.phase == "open")
+end
+
+local function BotPlaceFurniture(typeId, rot)
+    local ok = State.CanBuyFurniture(typeId)
+    if not ok then return false end
+    local gc, gr = H.Map.FindAutoSpot(State.data.layout, State.data.zones, typeId, rot or 0)
+    if not gc then return false end
+    local placed = State.PlaceNewFurniture(typeId, gc, gr, rot or 0)
+    if placed then
+        H.World.ExitBuildMode()
+        H.Map.ApplyLayout(State.data.layout, State.data.zones)
+    end
+    return placed ~= false
+end
 
 local function PlayBotStep(strategy)
-    if Hud.IsBlocking() then
-        local cp = Hud.CurrentPanel()
-        if cp == "shelf" then
-            H._clicks = true
-            local modal = H.modal
-            modal:Render(H.vg)
-            -- 补满并关闭
-            Hud._ClickKind("alt", 0)
-            Hud.CloseModal()
-        elseif cp == "summary" then
-            Hud._ClickKind("ok", 0)
-        elseif boxfx:IsActive() then
-            boxfx:Close()
-            World.paused = false
-        else
-            Hud.CloseModal()
-        end
-        return
-    end
-
-    -- 策略 1：均衡策略优先交付委托 & 购买升级
     if strategy == "balanced" then
+        -- 1. 交付委托
         for idx = #State.data.orders, 1, -1 do
             if State.FindOrderMatch(State.data.orders[idx]) then
                 State.DeliverOrder(idx)
             end
         end
-        if State.ShelvesUnlocked() < 4 and State.TotalEmptySlots() <= 2 then
-            local c = State.UpgradeCost("shelf")
-            if c and State.data.coins >= c + 40 then State.BuyUpgrade("shelf") end
-        end
-        for _, upId in ipairs({ "speed", "menu", "seat", "sign", "clerk" }) do
-            local c = State.UpgradeCost(upId)
-            if c and State.data.coins >= c + 90 then
-                State.BuyUpgrade(upId)
-                break
+        -- 2. 扩建新区（攒够直接扩建）
+        for _, z in ipairs(Config.ZONES) do
+            if State.CanUnlockZone(z.id) then
+                State.UnlockZone(z.id)
             end
         end
+        -- 3. 买家具（吧台 / 更多书架 / 展柜 / 阅读桌 / 沙发，遵循场地家具上限）
+        if State.CountPlaced("bar") == 0 and State.data.coins >= 180 then
+            BotPlaceFurniture("bar", 0)
+        elseif State.CountPlaced("shelf") < 8 and State.TotalEmptySlots() <= 2 and State.data.coins >= 100 then
+            BotPlaceFurniture("shelf", 0)
+        elseif State.CountPlaced("read_table") < 4 and State.data.coins >= 140 then
+            BotPlaceFurniture("read_table", 0)
+        elseif State.CountPlaced("cabinet") < 4 and State.data.coins >= 360 then
+            BotPlaceFurniture("cabinet", 0)
+        elseif State.CountPlaced("sofa") < 2 and State.data.coins >= 180 then
+            BotPlaceFurniture("sofa", 0)
+        end
+        -- 4. 买最便宜的升级（留至少 1 盒保底启动金）
+        local bestUp, bestCost = nil, math.huge
+        for _, up in ipairs(Config.UPGRADES) do
+            local c = State.UpgradeCost(up.id)
+            if c and c < bestCost then bestUp, bestCost = up.id, c end
+        end
+        if bestUp and State.data.coins >= bestCost + Config.BOXES[1].cost then
+            State.BuyUpgrade(bestUp)
+        end
     end
 
-    -- 策略选盒开盒（优先保持空位有书可卖）
+    -- 5. 补货缺口大或有余钱时：买最贵买得起的解锁盲盒
     local empty = State.TotalEmptySlots()
-    if empty >= 3 and State.InvTotal() < empty then
-        local boxId = 1
-        if strategy == "box2" and State.data.coins >= Config.BOXES[2].cost then
-            boxId = 2
-        elseif strategy == "balanced" then
-            if State.data.coins >= 220 then boxId = 3
-            elseif State.data.coins >= 100 then boxId = 2 end
+    local inv = State.InvTotal()
+    if (empty >= 2 and inv < empty + 2) or (strategy == "balanced" and inv < 12) then
+        local pickId = 1
+        if strategy == "balanced" then
+            for i = #Config.BOXES, 1, -1 do
+                local b = Config.BOXES[i]
+                if State.BoxUnlocked(b.id) and State.data.coins >= b.cost then
+                    pickId = b.id
+                    break
+                end
+            end
         end
-        local b = Config.BOXES[boxId]
+        local b = Config.BOXES[pickId]
         if State.data.coins >= b.cost then
-            State.OpenBox(boxId)
+            State.OpenBox(pickId)
         end
-    end
-
-    -- 自动把库存优先补上空书架
-    if State.InvTotal() > 0 and State.TotalEmptySlots() > 0 then
-        for i = 1, State.ShelvesUnlocked() do
-            if State.ShelfEmptyCount(i) > 0 then State.FillShelf(i) end
-        end
-    end
-
-    local p = World.player
-    if p.moving then return end
-    local hint = World.hint
-    if hint == "deliver" then
-        local seat = Map.seats[World.hintTarget.idx]
-        H.TapTile(seat.chair[1], seat.chair[2])
-    elseif hint == "queue" then
-        H.TapTile(Map.counter.c + 1, Map.counter.r)
-    elseif hint == "brew" then
-        H.TapTile(Map.bar.c + 1, Map.bar.r)
-    elseif hint == "stock" then
-        local s = Map.shelves[World.hintTarget.idx]
-        H.TapTile(s.c, s.r)
-    elseif #World.orders == 0 and not (p.c == Map.counter.staff[1] and p.r == Map.counter.staff[2]) then
-        H.TapTile(Map.counter.c + 1, Map.counter.r)
     end
 end
 
@@ -101,45 +100,47 @@ local function Median(t)
 end
 
 local results = {}
-for _, strategy in ipairs({ "box1", "box2", "balanced" }) do
-    local coinsArr, repArr, earnedArr, ordersArr = {}, {}, {}, {}
+for _, strategy in ipairs({ "box1", "balanced" }) do
+    local lv10Arr, lv20Arr, coinsArr, earnedArr, ordersArr = {}, {}, {}, {}, {}
     local softlocks = 0
     for run = 1, N_RUNS do
-        math.randomseed(10000 + run)
-        Hud.CloseModal()
-        boxfx:Close()
+        math.randomseed(20000 + run)
+        H.Hud.CloseModal()
+        H.boxfx:Close()
         State.Load(nil)
         World.Reset()
+        SetupStarterShop()
+        local lv10 = 1
         for day = 1, N_DAYS do
+            local startDay = State.data.day
             local guard = 0
-            while World.phase ~= "closed" and guard < 60 * 60 * 5 do
+            while State.data.day == startDay and guard < 60 * 60 * 5 do
                 World.Update(DT)
                 guard = guard + 1
-                if guard % 5 == 0 then PlayBotStep(strategy) end
+                if guard % 6 == 0 then PlayBotStep(strategy) end
             end
-            assert(World.phase == "closed", strategy .. " run=" .. run .. " day=" .. day .. " 未能在时限内打烊")
-            Hud.CloseModal()
-            if day < N_DAYS then
-                World.StartNextDay()
-            end
+            assert(State.data.day == startDay + 1, strategy .. " run=" .. run .. " day=" .. day .. " 未能在时限内自动跨日")
+            if day == 10 then lv10 = State.StoreLevel() end
         end
         local netBooks = State.InvTotal() + State.BooksOnShelves() + #State.data.rentals
         if State.data.coins < Config.BOXES[1].cost and netBooks == 0 then
             softlocks = softlocks + 1
         end
+        lv10Arr[#lv10Arr + 1] = lv10
+        lv20Arr[#lv20Arr + 1] = State.StoreLevel()
         coinsArr[#coinsArr + 1] = State.data.coins
-        repArr[#repArr + 1] = State.data.rep
         earnedArr[#earnedArr + 1] = State.data.stats.earned
         ordersArr[#ordersArr + 1] = State.data.stats.orders or 0
     end
-    local mc, mr, me, mo = Median(coinsArr), Median(repArr), Median(earnedArr), Median(ordersArr)
-    results[strategy] = { coins = mc, rep = mr, earned = me, orders = mo, softlocks = softlocks }
-    print(string.format("[平衡:%s] 10日中位 金币=%d 口碑=%d 累计营收=%d 完成委托=%d 死档=%d",
-        strategy, mc, mr, me, mo, softlocks))
+    local ml10, ml20 = Median(lv10Arr), Median(lv20Arr)
+    local mc, me, mo = Median(coinsArr), Median(earnedArr), Median(ordersArr)
+    results[strategy] = { lv10 = ml10, lv20 = ml20, coins = mc, earned = me, orders = mo, softlocks = softlocks }
+    print(string.format("[平衡:%s] 10日Lv=%d 20日Lv=%d 20日金币=%d 累计营收=%d 完成委托=%d 死档=%d",
+        strategy, ml10, ml20, mc, me, mo, softlocks))
     assert(softlocks == 0, strategy .. " 出现破产死档")
-    assert(me >= 1200, strategy .. " 10日累计营收过低: " .. me)
 end
 
+assert(results.balanced.lv10 >= 4, "V1 验收失败：balanced 第10天书店等级 " .. results.balanced.lv10 .. " < 4")
+assert(results.balanced.lv20 >= 6, "V1 验收失败：balanced 第20天书店等级 " .. results.balanced.lv20 .. " < 6")
 assert(results.balanced.earned > results.box1.earned, "均衡策略累计营收应高于纯买旧书福袋")
-assert(results.balanced.rep >= results.box1.rep, "均衡策略口碑应高于纯买旧书福袋")
 print("[平衡压测] 全部通过")

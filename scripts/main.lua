@@ -39,18 +39,24 @@ function Start()
     UI.Init({
         theme = "default-dark",
         fonts = {
-            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf" } },
+            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf", bold = "Fonts/MiSans-Bold.ttf" } },
             { family = "pixel", weights = { normal = "Fonts/FusionPixel12.ttf" } },
         },
         scale = function() return pixScale_ end,
     })
 
     local face = "pixel"
+    local uiNormal, uiBold = "sans", "sans"
     if UI.Theme and UI.Theme.FontFace then
         local ok, f = pcall(UI.Theme.FontFace, "pixel", "normal")
         if ok and f then face = f end
+        local okN, fn = pcall(UI.Theme.FontFace, "sans", "normal")
+        if okN and fn then uiNormal = fn end
+        local okB, fb = pcall(UI.Theme.FontFace, "sans", "bold")
+        if okB and fb then uiBold = fb end
     end
     Pix.SetFont(face)
+    if Pix.SetUiFonts then Pix.SetUiFonts(uiNormal, uiBold) end
 
     math.randomseed(os.time())
     -- 读档完成前先放一份占位数据，保证场景/HUD 可以渲染（读档未决时不会写盘）
@@ -58,29 +64,35 @@ function Start()
 
     World.Init({
         onOpenShelf = function(i) Hud.OpenShelf(i) end,
-        onDayEnd = function()
+        onDayEnd = function(report)
             Save.SubmitDailyRevenue(State.TodayRevenue(), State.data.bestRev)
-            Hud.OpenSummary()
+            Hud.ShowDayBanner(report)
             Hud.SaveNow(true)
         end,
         onToast = function(msg) Hud.Toast(msg) end,
         onSfx = function(name, gain) Audio.Play(name, gain, 0.04) end,
+        onUnlockZone = function(zid) Hud.OpenZone(zid) end,
     })
 
     scene_ = SceneView { flexGrow = 1, flexBasis = 0, width = "100%" }
+    Hud.onZoneUnlocked = function(zid)
+        if scene_ and scene_.PlayZoneUnlock then scene_:PlayZoneUnlock(zid) end
+    end
     UI.SetRoot(Hud.Build(scene_))
 
     -- 读档：本地 + 云端领先对比；无本地档且云读取失败时由 Hud 弹窗处理
     Save.Boot({
-        onLoaded = function(source)
+        onLoaded = function(source, offCoins, offSec)
             Audio.SyncPrefs(Save.prefs)
+            Hud.ResetOverlays()
             World.Reset()
             if State.data.dayTime >= Config.DAY_LENGTH then
-                -- 上次在结算页退出：直接回到结算
-                World.phase = "closed"
-                Hud.OpenSummary()
+                World.phase = "night"
+                World.nightT = 0
             end
-            if source == "new" then
+            if (offCoins or 0) > 0 then
+                Hud.OpenWelcome(offCoins, offSec)
+            elseif source == "new" then
                 Hud.Toast("欢迎来到拾页书店")
             end
         end,
@@ -107,7 +119,7 @@ function HandleUpdate(eventType, eventData)
     Hud.Tick(dt)
     World.Update(dt)
     if scene_ then scene_:Tick(dt) end
-    Save.Update(dt, not World.paused and World.phase ~= "closed", World.InFlightBooks)
+    Save.Update(dt, not World.paused, World.InFlightBooks)
 end
 
 function HandleInputFocus(eventType, eventData)

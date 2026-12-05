@@ -8,6 +8,7 @@
 
 local Pix = {}
 local Art = require("render/Art")
+local Config = require("game/Config")
 Pix.strict = false
 
 local floor = math.floor
@@ -66,14 +67,13 @@ Pix.C = {
 }
 local C = Pix.C
 
--- 品质色（与 Config.QUALITIES 顺序一致）
-Pix.Q = {
-    { 150, 150, 150 },
-    { 184, 140, 92 },
-    { 92, 164, 236 },
-    { 182, 110, 244 },
-    { 255, 196, 48 },
-}
+-- 品质色与光晕色（统一由 Config.QUALITIES 驱动，含 6 档）
+Pix.Q = {}
+Pix.QGlow = {}
+for i, q in ipairs(Config.QUALITIES) do
+    Pix.Q[i] = q.color
+    Pix.QGlow[i] = q.glow or q.color
+end
 
 -- ---------------------------------------------------------------- 颜色缓存
 local cache = setmetatable({}, { __mode = "k" })
@@ -298,11 +298,39 @@ function Pix.Dot(nvg, x, y)
     Rect(nvg, x - 1, y - 1, 1, 1, DOT_HI)
 end
 
--- ---------------------------------------------------------------- 文字（Fusion Pixel 12px：只用 12 / 24 两档）
+-- ---------------------------------------------------------------- 彩虹色环（预计算 36 档，零帧分配）
+Pix.RAINBOW = {}
+for i = 0, 35 do
+    local h = i / 6
+    local sector = floor(h) % 6
+    local f = h - floor(h)
+    local q, t = floor(255 * (1 - f) + 0.5), floor(255 * f + 0.5)
+    local r, g, b
+    if sector == 0 then r, g, b = 255, t, 80
+    elseif sector == 1 then r, g, b = q, 255, 80
+    elseif sector == 2 then r, g, b = 80, 255, t
+    elseif sector == 3 then r, g, b = 80, q, 255
+    elseif sector == 4 then r, g, b = t, 80, 255
+    else r, g, b = 255, 80, q end
+    Pix.RAINBOW[i + 1] = { r, g, b }
+end
+
+function Pix.Rainbow(phase)
+    local idx = floor(((phase or 0) % 1) * 36) + 1
+    return Pix.RAINBOW[idx] or Pix.RAINBOW[1]
+end
+
+-- ---------------------------------------------------------------- 文字（双字体：像素 FusionPixel12 + 平滑 UI 字体）
 local fontFace = "pixel"
+local uiFontNormal, uiFontBold = "sans", "sans-bold"
 
 function Pix.SetFont(face)
     fontFace = face or "pixel"
+end
+
+function Pix.SetUiFonts(normalFace, boldFace)
+    uiFontNormal = normalFace or "sans"
+    uiFontBold = boldFace or uiFontNormal
 end
 
 -- align: "left" | "center" | "right"；y 是文字顶部；shadow=false 关掉 1px 投影
@@ -328,7 +356,7 @@ function Pix.Text(nvg, x, y, str, size, col, align, alpha, shadow)
     nvgText(nvg, x, y, str)
 end
 
--- 描边大字（开箱横幅、飘字）
+-- 描边大字（像素风开箱/飘字）
 function Pix.TextOutline(nvg, x, y, str, size, col, align, alpha)
     if str == nil or str == "" then return end
     local a = alpha or 255
@@ -339,14 +367,58 @@ function Pix.TextOutline(nvg, x, y, str, size, col, align, alpha)
     Pix.Text(nvg, x, y, str, size, col, align, a, false)
 end
 
--- 像素字体等宽估算：中文 = size，ASCII = size / 2
-function Pix.TextWidth(str, size)
+-- 平滑精致 UI 字体（V2 演出 / V3 界面，不取整像素、支持 8 向描边与粗体）
+local UI_DIRS = { -1, 0, 1, 0, 0, -1, 0, 1, -0.7, -0.7, 0.7, -0.7, -0.7, 0.7, 0.7, 0.7 }
+function Pix.UiText(nvg, x, y, str, size, col, align, opt)
+    if str == nil or str == "" then return end
+    size = size or 15
+    local bold = opt and opt.bold
+    local alpha = (opt and opt.alpha) or 255
+    nvgFontFace(nvg, bold and uiFontBold or uiFontNormal)
+    nvgFontSize(nvg, size)
+    local ha = NVG_ALIGN_LEFT
+    if align == "center" then ha = NVG_ALIGN_CENTER elseif align == "right" then ha = NVG_ALIGN_RIGHT end
+    local va = NVG_ALIGN_TOP or 8
+    nvgTextAlign(nvg, ha + va)
+    if opt and opt.outline then
+        local ow = opt.outlineW or 2
+        nvgFillColor(nvg, rgba(opt.outline, alpha))
+        for k = 1, #UI_DIRS, 2 do
+            nvgText(nvg, x + UI_DIRS[k] * ow, y + UI_DIRS[k + 1] * ow, str)
+        end
+    elseif opt and opt.shadow then
+        nvgFillColor(nvg, rgba(C.ink, floor(alpha * 0.45)))
+        nvgText(nvg, x, y + 1.5, str)
+    end
+    nvgFillColor(nvg, rgba(col or C.textDk, alpha))
+    nvgText(nvg, x, y, str)
+end
+
+-- 双字体宽度估算：isUi=true 时按平滑字体比例（ASCII 0.56，CJK 1.0，粗体×1.05）
+function Pix.TextWidth(str, size, isUi, bold)
+    if not str or str == "" then return 0 end
     size = size or 12
     local w = 0
+    if isUi then
+        local asc = size * 0.56
+        for _, cp in utf8.codes(str) do
+            w = w + ((cp < 128) and asc or size)
+        end
+        if bold then w = w * 1.05 end
+        return w
+    end
     for _, cp in utf8.codes(str) do
         w = w + ((cp < 128) and (size // 2) or size)
     end
     return w
+end
+
+-- 千分位数字格式化（用于平滑 UI 金额显示，只在缓存失效时调用）
+function Pix.NumComma(n)
+    local neg = n < 0
+    local s = tostring(floor(math.abs(n) + 0.5))
+    local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return neg and ("-" .. out) or out
 end
 
 -- 大数字紧凑格式

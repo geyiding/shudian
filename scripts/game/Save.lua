@@ -101,7 +101,9 @@ end
 local function Snapshot(extraBooks, bump)
     local d = State.data
     if bump then
-        d.savedAt = Now()
+        local t = Now()
+        d.savedAt = t
+        d.lastOnline = t
         d.saveSeq = (d.saveSeq or 0) + 1
     end
     return State.Serialize(extraBooks)
@@ -234,15 +236,18 @@ end
 -- ---------------------------------------------------------------- 启动
 local function LoadTable(tbl, source)
     State.Load(tbl)
-    print(string.format("[Save] 读取%s存档：第%d天 金币%d savedAt=%s seq=%s", source, State.data.day,
-        State.data.coins, tostring(State.data.savedAt), tostring(State.data.saveSeq)))
-    if cb.onLoaded then cb.onLoaded(source) end
+    local offCoins, offSec = State.CalcOfflineReward(Now())
+    State.data.lastOnline = Now()
+    print(string.format("[Save] 读取%s存档：第%d天 金币%d savedAt=%s seq=%s 离线=%d", source, State.data.day,
+        State.data.coins, tostring(State.data.savedAt), tostring(State.data.saveSeq), offCoins))
+    if cb.onLoaded then cb.onLoaded(source, offCoins, offSec) end
 end
 
 local function NewGame()
     State.Load(nil)
+    State.data.lastOnline = Now()
     print("[Save] 新存档")
-    if cb.onLoaded then cb.onLoaded("new") end
+    if cb.onLoaded then cb.onLoaded("new", 0, 0) end
 end
 
 -- 云检查 + 比对；localTbl 为 nil 时走「换设备防覆盖」逻辑

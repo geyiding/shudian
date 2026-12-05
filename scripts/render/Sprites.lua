@@ -15,7 +15,7 @@ local Sprites = {}
 local C = Pix.C
 local floor, sin = math.floor, math.sin
 
-local BOX_ART = { "box_1", "box_2", "box_3" }
+local BOX_ART = { "box_1", "box_2", "box_3", "box_3", "box_3" }
 local COVER_ART = {}
 for i = 1, #Config.TITLES do
     COVER_ART[i] = string.format("cover_%02d", i)
@@ -385,7 +385,363 @@ function Sprites.Book(nvg, x, y, s, key, t)
     end
 end
 
--- ---------------------------------------------------------------- 封面（3:4 贴图 + 品质叠加；缺图回退 Sprites.Book）
+-- ---------------------------------------------------------------- 真书立体绘制 Book3D（V2，替代旧卡框）
+local B3D_PAGE_CREAM = { 248, 240, 214 }
+local B3D_PAGE_GRAY  = { 188, 186, 180 }
+local B3D_PAGE_GOLD  = { 255, 224, 144 }
+local B3D_PAGE_Q4    = Pix.Mix(B3D_PAGE_CREAM, B3D_PAGE_GOLD, 0.3)
+local B3D_PAGE_RARE  = { 255, 214, 178 }
+local B3D_PAGE_LINE  = { 156, 128, 96 }
+local B3D_DESAT      = { 160, 162, 166 }
+local B3D_CYAN       = { 90, 220, 240 }
+local B3D_INK_BLUE   = { 24, 58, 124 }
+local B3D_BURGUNDY   = { 114, 34, 42 }
+local B3D_BRASS      = { 232, 186, 82 }
+local B3D_WAX        = { 196, 46, 46 }
+local B3D_KRAFT      = { 198, 156, 110 }
+local B3D_KRAFT_DK   = { 154, 114, 72 }
+local B3D_TWINE      = { 244, 230, 194 }
+
+local spinePal = {}
+for g, genre in ipairs(Config.GENRES) do
+    spinePal[g] = {
+        main = Pix.Shade(genre.color, 0.75),
+        hi = Pix.Mix(genre.color, C.white, 0.3),
+        lo = Pix.Shade(genre.color, 0.45),
+    }
+end
+
+local function DrawRawCover(nvg, key, title, x, y, w, h, t)
+    local name = COVER_ART[title.id]
+    if name and Art.Draw(nvg, name, x, y, w, h) then return true end
+    -- 程序画平滑动感封面（缺图 / Art.enabled=false 时依然美观且平滑）
+    local sp = spinePal[title.genre] or spinePal[1]
+    if nvgLinearGradient and nvgFillPaint then
+        local grad = nvgLinearGradient(nvg, x, y, x, y + h, Pix.rgba(sp.hi, 255), Pix.rgba(sp.main, 255))
+        nvgBeginPath(nvg)
+        nvgRect(nvg, x, y, w, h)
+        nvgFillPaint(nvg, grad)
+        nvgFill(nvg)
+    else
+        Pix.RectF(nvg, x, y, w, h, sp.main)
+    end
+    local pad = math.max(3, w * 0.14)
+    if nvgRoundedRect then
+        nvgBeginPath(nvg)
+        nvgRoundedRect(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.24, math.max(2, w * 0.04))
+        nvgFillColor(nvg, Pix.rgba(C.cream, 235))
+        nvgFill(nvg)
+    else
+        Pix.RectF(nvg, x + pad, y + h * 0.14, w - pad * 2, h * 0.24, C.cream, 235)
+    end
+    Pix.RectF(nvg, x + pad * 1.4, y + h * 0.20, w - pad * 2.8, math.max(1.5, h * 0.03), C.textDk, 200)
+    Pix.RectF(nvg, x + pad * 1.4, y + h * 0.28, (w - pad * 2.8) * 0.65, math.max(1.5, h * 0.03), C.dim, 180)
+    nvgBeginPath(nvg)
+    nvgCircle(nvg, x + w * 0.5, y + h * 0.64, math.max(4, w * 0.18))
+    nvgFillColor(nvg, Pix.rgba(C.cream, 70))
+    nvgFill(nvg)
+    return false
+end
+
+-- opt = { yaw = -1..1, t = 时间, glow = 0..1, noFx = bool, signProg = 0..1 }
+function Sprites.Book3D(nvg, key, x, y, w, h, opt)
+    local title, quality = State.BookInfo(key)
+    if not title then return end
+    local q = quality.id
+    local noFx = opt and opt.noFx
+    local t = (opt and opt.t) or 0
+    local yaw = (opt and opt.yaw) or 0
+    local glowK = (opt and opt.glow ~= nil) and opt.glow or 1
+    local signProg = (opt and opt.signProg ~= nil) and opt.signProg or 1
+
+    local cx, cy = x + w * 0.5, y + h * 0.5
+    local d = math.max(2, floor(w * 0.06 + 0.5))
+    local sw = math.max(2, floor(w * 0.08 + 0.5))
+
+    -- 1. 地面投影（椭圆）
+    if nvgEllipse then
+        nvgBeginPath(nvg)
+        nvgEllipse(nvg, cx + d * 0.4, y + h + d + 2, w * 0.48, math.max(2, h * 0.045))
+        nvgFillColor(nvg, Pix.rgba(C.ink, 60))
+        nvgFill(nvg)
+    else
+        Pix.RectF(nvg, x + w * 0.08, y + h + d + 1, w * 0.88, math.max(2, h * 0.05), C.ink, 60)
+    end
+
+    -- 2. 品质光晕
+    if not noFx and q >= 2 and glowK > 0 then
+        local qCol = (q == 6) and Pix.Rainbow(t * 0.5) or (Pix.QGlow[q] or Pix.Q[q])
+        local ga = (q == 2 and 40) or (q == 3 and 70) or (q == 4 and 100) or (q == 5 and 130) or 150
+        if q >= 4 then
+            ga = ga * (0.82 + 0.18 * sin(t * 3.2))
+        end
+        Pix.Glow(nvg, cx, cy, math.max(w, h) * (q >= 5 and 0.78 or 0.64), qCol, floor(ga * glowK + 0.5))
+    end
+
+    -- 旋转 / Y 轴翻转缩放上下文
+    local needXform = (not noFx and q == 1) or (math.abs(yaw) > 0.005)
+    if needXform then
+        nvgSave(nvg)
+        nvgTranslate(nvg, cx, cy)
+        if not noFx and q == 1 and nvgRotate then
+            nvgRotate(nvg, -0.052) -- 约 -3°
+        end
+        if math.abs(yaw) > 0.005 then
+            local sx = math.max(0.14, math.abs(math.cos(yaw * math.pi * 0.5)))
+            nvgScale(nvg, sx, 1)
+        end
+        nvgTranslate(nvg, -cx, -cy)
+    end
+
+    -- 3. 硬壳底衬（精装及以上）与右侧/底部页边块
+    local sp = spinePal[title.genre] or spinePal[1]
+    if q >= 4 then
+        local pad = (q >= 5) and 2 or 1
+        Pix.RectF(nvg, x + pad, y + pad, w + d + pad, h + d + pad, (q == 6) and B3D_BURGUNDY or sp.lo)
+    end
+
+    local pageCol = (q == 1 and B3D_PAGE_GRAY)
+        or (q == 4 and B3D_PAGE_Q4)
+        or (q == 5 and B3D_PAGE_GOLD)
+        or (q == 6 and B3D_PAGE_RARE)
+        or B3D_PAGE_CREAM
+    -- 右侧与底部纸页块
+    Pix.RectF(nvg, x + w, y + math.max(1, d * 0.35), d, h + math.max(1, d * 0.65), pageCol)
+    Pix.RectF(nvg, x + math.max(1, d * 0.35), y + h, w + d * 0.65, d, pageCol)
+    -- 每 2px 一道浅棕页线（仅大图与有足够厚度的书画，避免小图太密）
+    if d >= 3 then
+        local step = (w >= 80) and 3 or 2
+        local py = y + math.max(2, d * 0.5)
+        while py < y + h do
+            Pix.RectF(nvg, x + w + 0.5, py, d - 1, 1, B3D_PAGE_LINE, 95)
+            py = py + step
+        end
+    end
+    Pix.Frame(nvg, x, y, w + 1, h + 1, C.ink, 170, 1)
+
+    -- 4. 封面主画面
+    DrawRawCover(nvg, key, title, x, y, w, h, t)
+
+    -- 5. 书脊（左边一条竖条，类别色压暗 + 精装起烫金双横线）
+    Pix.RectF(nvg, x, y, sw, h, sp.main, 235)
+    Pix.RectF(nvg, x + sw - 1, y, 1, h, C.ink, 90)
+    if q >= 4 then
+        local bh = math.max(1.5, h * 0.025)
+        local gcol = (q >= 5) and C.goldHi or C.gold
+        Pix.RectF(nvg, x, y + h * 0.14, sw, bh, gcol)
+        Pix.RectF(nvg, x, y + h * 0.84, sw, bh, gcol)
+    end
+
+    -- 6. 品质材质层
+    local k = w / 72
+    if q == 1 then
+        -- 盗版：整体去饱和 + 1px 青色错版偏移 + 订书钉
+        local name = COVER_ART[title.id]
+        if not noFx and name then
+            Art.Draw(nvg, name, x + 1.5 * k, y + 0.5 * k, w, h, 0.32)
+        elseif not noFx then
+            Pix.RectF(nvg, x + 1.5, y + 0.5, w, h, B3D_CYAN, 36)
+        end
+        Pix.RectF(nvg, x, y, w, h, B3D_DESAT, 70)
+        if not noFx then Art.Draw(nvg, "decal_staple", x + 2 * k, y + 18 * k, 6 * k, 12 * k) end
+    elseif q == 2 then
+        -- 二手：整体暗 10% + 右上折角 + 咖啡渍
+        Pix.RectF(nvg, x, y, w, h, C.ink, 26)
+        if not noFx then
+            local dw = math.max(8, w * 0.24)
+            if not Art.Draw(nvg, "dog_ear", x + w - dw, y, dw, dw) then
+                if not Art.Draw(nvg, "decal_dogear", x + w - dw, y, dw, dw) then
+                    Pix.Tri(nvg, x + w - dw, y, x + w, y, x + w, y + dw, B3D_PAGE_CREAM)
+                    Pix.Tri(nvg, x + w - dw, y, x + w - dw, y + dw, x + w, y + dw, C.paperDk)
+                end
+            end
+            Art.Draw(nvg, "decal_coffee", x + w * 0.56, y + h * 0.62, w * 0.30, w * 0.30, 0.65)
+        end
+    elseif q == 3 then
+        -- 平装：每 3 秒一道斜向高光扫过封面
+        if not noFx then
+            local cyc = t % 3.0
+            if cyc < 0.6 then
+                local frac = cyc / 0.6
+                local sx0 = x + w * (-0.3 + 1.5 * frac)
+                nvgSave(nvg)
+                nvgScissor(nvg, x, y, w, h)
+                Pix.BeginAdditive(nvg)
+                Pix.Tri(nvg, sx0, y, sx0 + w * 0.16, y, sx0 - w * 0.25, y + h, C.white, 75)
+                Pix.Tri(nvg, sx0 + w * 0.16, y, sx0 - w * 0.09, y + h, sx0 - w * 0.25, y + h, C.white, 75)
+                Pix.EndAdditive(nvg)
+                nvgResetScissor(nvg)
+                nvgRestore(nvg)
+            end
+        end
+    elseif q == 4 then
+        -- 精装：底部垂下红丝带书签并轻摆
+        if not noFx then
+            local rx = x + w * 0.34
+            local ry = y + h + d - 2
+            local rw = math.max(5, w * 0.09)
+            local rh = math.max(12, h * 0.24)
+            local ang = sin(t * 2.5) * 0.12
+            nvgSave(nvg)
+            nvgTranslate(nvg, rx + rw * 0.5, ry)
+            if nvgRotate then nvgRotate(nvg, ang) end
+            if not Art.Draw(nvg, "ribbon_red", -rw * 0.5, 0, rw, rh) then
+                Pix.RectF(nvg, -rw * 0.5, 0, rw, rh, C.red)
+                Pix.RectF(nvg, -rw * 0.5 + 1, 0, 1, rh - 2, C.white, 70)
+            end
+            nvgRestore(nvg)
+        end
+    elseif q == 5 then
+        -- 签名：烫金窗口边框 + 右下金色贴纸 + 贝塞尔深蓝签名笔迹
+        if not Art.Draw(nvg, "foil_q5", x, y, w, h) then
+            local fw = math.max(2, w * 0.045)
+            if nvgRoundedRect and nvgStroke then
+                nvgBeginPath(nvg)
+                nvgRoundedRect(nvg, x + fw * 0.5, y + fw * 0.5, w - fw, h - fw, math.max(2, w * 0.04))
+                nvgStrokeWidth(nvg, fw)
+                nvgStrokeColor(nvg, Pix.rgba(C.gold, 235))
+                nvgStroke(nvg)
+            else
+                Pix.Frame(nvg, x, y, w, h, C.gold, 235, fw)
+            end
+            Pix.RectF(nvg, x, y, fw * 1.6, fw * 1.6, C.goldHi)
+            Pix.RectF(nvg, x + w - fw * 1.6, y, fw * 1.6, fw * 1.6, C.goldHi)
+            Pix.RectF(nvg, x, y + h - fw * 1.6, fw * 1.6, fw * 1.6, C.goldHi)
+            Pix.RectF(nvg, x + w - fw * 1.6, y + h - fw * 1.6, fw * 1.6, fw * 1.6, C.goldHi)
+        end
+        if not noFx then
+            local ss = math.max(10, w * 0.24)
+            local gx, gy = x + w - ss - w * 0.06, y + h - ss - h * 0.05
+            if not Art.Draw(nvg, "gold_sticker", gx, gy, ss, ss) then
+                nvgBeginPath(nvg)
+                nvgCircle(nvg, gx + ss * 0.5, gy + ss * 0.5, ss * 0.45)
+                nvgFillColor(nvg, Pix.rgba(C.gold, 240))
+                nvgFill(nvg)
+                nvgBeginPath(nvg)
+                nvgCircle(nvg, gx + ss * 0.5, gy + ss * 0.5, ss * 0.25)
+                nvgFillColor(nvg, Pix.rgba(C.cream, 220))
+                nvgFill(nvg)
+            end
+            -- 手写签名（贝塞尔笔迹）
+            if signProg > 0 and nvgStroke then
+                local px0, py0 = x + w * 0.46, y + h * 0.80
+                local pw = w * 0.30
+                nvgBeginPath(nvg)
+                nvgMoveTo(nvg, px0, py0)
+                if nvgBezierTo and signProg > 0.15 then
+                    local p1 = math.min(1, signProg / 0.5)
+                    nvgBezierTo(nvg, px0 + pw * 0.18 * p1, py0 - h * 0.08 * p1,
+                        px0 + pw * 0.35 * p1, py0 + h * 0.05 * p1,
+                        px0 + pw * 0.52 * p1, py0 - h * 0.02 * p1)
+                    if signProg > 0.5 then
+                        local p2 = (signProg - 0.5) / 0.5
+                        nvgBezierTo(nvg, px0 + pw * (0.52 + 0.16 * p2), py0 - h * 0.06 * p2,
+                            px0 + pw * (0.52 + 0.32 * p2), py0 + h * 0.04 * p2,
+                            px0 + pw * (0.52 + 0.48 * p2), py0 - h * 0.01 * p2)
+                    end
+                else
+                    nvgLineTo(nvg, px0 + pw * signProg, py0 - 2)
+                end
+                nvgStrokeWidth(nvg, math.max(1.5, w * 0.022))
+                nvgStrokeColor(nvg, Pix.rgba(B3D_INK_BLUE, 235))
+                nvgStroke(nvg)
+            end
+        end
+    elseif q == 6 then
+        -- 孤本：古籍皮革外框 + 火漆印 + 彩虹流光外轮廓
+        if not Art.Draw(nvg, "leather_q6", x, y, w, h) then
+            local fw = math.max(2.5, w * 0.055)
+            if nvgRoundedRect and nvgStroke then
+                nvgBeginPath(nvg)
+                nvgRoundedRect(nvg, x + fw * 0.5, y + fw * 0.5, w - fw, h - fw, math.max(3, w * 0.05))
+                nvgStrokeWidth(nvg, fw)
+                nvgStrokeColor(nvg, Pix.rgba(B3D_BURGUNDY, 240))
+                nvgStroke(nvg)
+            else
+                Pix.Frame(nvg, x, y, w, h, B3D_BURGUNDY, 240, fw)
+            end
+            Pix.RectF(nvg, x, y, fw * 1.8, fw * 1.8, B3D_BRASS)
+            Pix.RectF(nvg, x + w - fw * 1.8, y, fw * 1.8, fw * 1.8, B3D_BRASS)
+            Pix.RectF(nvg, x, y + h - fw * 1.8, fw * 1.8, fw * 1.8, B3D_BRASS)
+            Pix.RectF(nvg, x + w - fw * 1.8, y + h - fw * 1.8, fw * 1.8, fw * 1.8, B3D_BRASS)
+        end
+        if not noFx then
+            local ws = math.max(12, w * 0.26)
+            local wx, wy = x + w - ws - w * 0.06, y + h - ws - h * 0.05
+            if not Art.Draw(nvg, "wax_seal", wx, wy, ws, ws) then
+                nvgBeginPath(nvg)
+                nvgCircle(nvg, wx + ws * 0.5, wy + ws * 0.5, ws * 0.45)
+                nvgFillColor(nvg, Pix.rgba(B3D_WAX, 240))
+                nvgFill(nvg)
+                nvgBeginPath(nvg)
+                nvgCircle(nvg, wx + ws * 0.5, wy + ws * 0.5, ws * 0.28)
+                nvgFillColor(nvg, Pix.rgba(C.gold, 190))
+                nvgFill(nvg)
+            end
+            -- 彩虹流光外轮廓（2秒循环）
+            if nvgRoundedRect and nvgStroke then
+                local rb = Pix.Rainbow(t * 0.5)
+                nvgBeginPath(nvg)
+                nvgRoundedRect(nvg, x - 2, y - 2, w + d + 4, h + d + 4, math.max(3, w * 0.05))
+                nvgStrokeWidth(nvg, math.max(2, w * 0.03))
+                nvgStrokeColor(nvg, Pix.rgba(rb, 210))
+                nvgStroke(nvg)
+            end
+        end
+    end
+
+    if needXform then nvgRestore(nvg) end
+
+    if noFx then
+        Pix.RectF(nvg, x, y + h + d + 2, w, 2, Pix.Q[q] or C.cream)
+    end
+end
+
+-- 牛皮纸包装书（splitT 0=未拆, 0..1=撕裂飞开）
+function Sprites.BookWrap(nvg, x, y, w, h, splitT)
+    splitT = math.max(0, math.min(1, splitT or 0))
+    if splitT <= 0.001 then
+        if Art.Draw(nvg, "book_wrap", x, y, w, h) then return end
+        Pix.RectF(nvg, x + 2, y + 3, w, h, C.ink, 60)
+        if nvgRoundedRect then
+            nvgBeginPath(nvg)
+            nvgRoundedRect(nvg, x, y, w, h, 4)
+            nvgFillColor(nvg, Pix.rgba(B3D_KRAFT, 255))
+            nvgFill(nvg)
+            nvgBeginPath(nvg)
+            nvgRoundedRect(nvg, x, y, w, h, 4)
+            nvgStrokeWidth(nvg, 1.5)
+            nvgStrokeColor(nvg, Pix.rgba(B3D_KRAFT_DK, 255))
+            nvgStroke(nvg)
+        else
+            Pix.RectF(nvg, x, y, w, h, B3D_KRAFT)
+        end
+        Pix.RectF(nvg, x, y + h * 0.36, w, math.max(2, h * 0.04), B3D_TWINE)
+        Pix.RectF(nvg, x + w * 0.48, y, math.max(2, w * 0.05), h, B3D_TWINE)
+        nvgBeginPath(nvg)
+        nvgCircle(nvg, x + w * 0.5, y + h * 0.38, math.max(3, w * 0.09))
+        nvgFillColor(nvg, Pix.rgba(B3D_TWINE, 255))
+        nvgFill(nvg)
+        return
+    end
+    local a = floor(255 * (1 - splitT) + 0.5)
+    if a <= 0 then return end
+    local dx = splitT * w * 0.55
+    local hw = w * 0.5
+    -- 左右两半裂开飞出淡出
+    local xm = Art.Meta("book_wrap")
+    if xm and Art.Has("book_wrap") then
+        Art.Sub(nvg, "book_wrap", 0, 0, xm.w * 0.5, xm.h, x - dx, y - splitT * 6, hw, h, a / 255)
+        Art.Sub(nvg, "book_wrap", xm.w * 0.5, 0, xm.w * 0.5, xm.h, x + hw + dx, y - splitT * 6, hw, h, a / 255)
+    else
+        Pix.RectF(nvg, x - dx, y - splitT * 6, hw - 1, h, B3D_KRAFT, a)
+        Pix.RectF(nvg, x + hw + dx + 1, y - splitT * 6, hw - 1, h, B3D_KRAFT, a)
+        Pix.RectF(nvg, x - dx, y - splitT * 6 + h * 0.36, hw - 1, math.max(2, h * 0.04), B3D_TWINE, a)
+        Pix.RectF(nvg, x + hw + dx + 1, y - splitT * 6 + h * 0.36, hw - 1, math.max(2, h * 0.04), B3D_TWINE, a)
+    end
+end
+
+-- ---------------------------------------------------------------- 封面（保留接口给旧像素/封面调用）
 function Sprites.Cover(nvg, key, x, y, w, h, t)
     local title, quality = State.BookInfo(key)
     if not title then return end
@@ -403,12 +759,12 @@ function Sprites.Cover(nvg, key, x, y, w, h, t)
             Art.Draw(nvg, "decal_coffee", x + 42 * k, y + 60 * k, 24 * k, 24 * k, 0.75)
             Art.Draw(nvg, "decal_dogear", x + 56 * k, y, 16 * k, 16 * k)
             Art.Draw(nvg, "decal_tape", x - 4 * k, y + 6 * k, 28 * k, 10 * k)
-        elseif q == 4 or q == 5 then
+        elseif q >= 4 then
             Art.Draw(nvg, "decal_corner", x, y, 14 * k, 14 * k)
             Art.Draw(nvg, "decal_corner", x + 58 * k, y, 14 * k, 14 * k, 1, true, false)
             Art.Draw(nvg, "decal_corner", x, y + 82 * k, 14 * k, 14 * k, 1, false, true)
             Art.Draw(nvg, "decal_corner", x + 58 * k, y + 82 * k, 14 * k, 14 * k, 1, true, true)
-            if q == 5 then
+            if q >= 5 then
                 Art.Draw(nvg, "decal_seal", x + 48 * k, y + 72 * k, 22 * k, 22 * k)
             end
         end
@@ -758,6 +1114,7 @@ end
 
 Sprites.PAL_PLAYER = MakePal({ h = { 58, 40, 32 }, s = { 252, 214, 176 }, c = { 246, 242, 230 }, a = { 70, 150, 96 }, p = { 64, 70, 104 } })
 Sprites.PAL_CLERK = MakePal({ h = { 150, 92, 46 }, s = { 236, 190, 150 }, c = { 246, 242, 230 }, a = { 92, 140, 220 }, p = { 70, 60, 50 } })
+Sprites.PAL_BARISTA = MakePal({ h = { 44, 34, 46 }, s = { 248, 206, 168 }, c = { 252, 238, 210 }, a = { 214, 130, 52 }, p = { 58, 52, 56 } })
 
 function Sprites.Icon(nvg, name, x, y, s)
     s = s or 1

@@ -33,40 +33,54 @@ end
 
 -- ---------------- NanoVG 桩 ----------------
 local texts = {}
+local curFont = "pixel"
+local function CheckByte(v)
+    if v < 0 or v > 255 or v ~= math.floor(v) then error("nvgRGBA 分量越界: " .. tostring(v), 3) end
+end
 function nvgRGBA(r, g, b, a)
     check("nvgRGBA", r, g, b, a)
-    for _, v in ipairs({ r, g, b, a }) do
-        if v < 0 or v > 255 or v ~= math.floor(v) then error("nvgRGBA 分量越界: " .. tostring(v), 2) end
-    end
+    CheckByte(r) CheckByte(g) CheckByte(b) CheckByte(a)
     return { r, g, b, a }
 end
 for _, nm in ipairs({ "nvgBeginPath", "nvgFill", "nvgSave", "nvgRestore", "nvgClosePath", "nvgStroke" }) do
     _G[nm] = function(vg) check(nm, vg) end
 end
 function nvgRect(vg, x, y, w, h) check("nvgRect", vg, x, y, w, h) end
+function nvgRoundedRect(vg, x, y, w, h, r) check("nvgRoundedRect", vg, x, y, w, h, r) end
+function nvgRoundedRectVarying(vg, x, y, w, h, tl, tr, br, bl) check("nvgRoundedRectVarying", vg, x, y, w, h, tl, tr, br, bl) end
 function nvgCircle(vg, x, y, r) check("nvgCircle", vg, x, y, r) end
+function nvgEllipse(vg, cx, cy, rx, ry) check("nvgEllipse", vg, cx, cy, rx, ry) end
+function nvgArc(vg, cx, cy, r, a0, a1, dir) check("nvgArc", vg, cx, cy, r, a0, a1, dir) end
 function nvgMoveTo(vg, x, y) check("nvgMoveTo", vg, x, y) end
 function nvgLineTo(vg, x, y) check("nvgLineTo", vg, x, y) end
+function nvgBezierTo(vg, c1x, c1y, c2x, c2y, x, y) check("nvgBezierTo", vg, c1x, c1y, c2x, c2y, x, y) end
+function nvgPathWinding(vg, dir) check("nvgPathWinding", vg, dir) end
 function nvgFillColor(vg, c) check("nvgFillColor", vg, c) end
 function nvgFillPaint(vg, p) check("nvgFillPaint", vg, p) end
 function nvgStrokeColor(vg, c) check("nvgStrokeColor", vg, c) end
+function nvgStrokePaint(vg, p) check("nvgStrokePaint", vg, p) end
 function nvgStrokeWidth(vg, w) check("nvgStrokeWidth", vg, w) end
 function nvgGlobalAlpha(vg, a)
     check("nvgGlobalAlpha", vg, a)
     if a < -1e-6 or a > 1 + 1e-6 then error("nvgGlobalAlpha 越界 " .. a, 2) end
 end
+local RADIAL_PAINT, LINEAR_PAINT = { "radial" }, { "linear" }
 function nvgRadialGradient(vg, cx, cy, r1, r2, c1, c2)
     check("nvgRadialGradient", vg, cx, cy, r1, r2, c1, c2)
-    return { "radial" }
+    return RADIAL_PAINT
 end
 function nvgLinearGradient(vg, x1, y1, x2, y2, c1, c2)
     check("nvgLinearGradient", vg, x1, y1, x2, y2, c1, c2)
-    return { "linear" }
+    return LINEAR_PAINT
 end
-function nvgFontFace(vg, f) check("nvgFontFace", vg, f) end
+function nvgFontFace(vg, f)
+    check("nvgFontFace", vg, f)
+    curFont = f
+end
 function nvgFontSize(vg, s)
     check("nvgFontSize", vg, s)
-    if s ~= 12 and s ~= 24 then error("像素字体只能用 12/24 号，收到 " .. s, 2) end
+    if curFont == "pixel" and s ~= 12 and s ~= 24 then error("像素字体只能用 12/24 号，收到 " .. s, 2) end
+    if s <= 0 then error("字体大小必须大于 0: " .. tostring(s), 2) end
 end
 function nvgTextAlign(vg, a) check("nvgTextAlign", vg, a) end
 function nvgText(vg, x, y, s)
@@ -76,9 +90,12 @@ function nvgText(vg, x, y, s)
 end
 function nvgGlobalCompositeOperation(vg, op) check("nvgGlobalCompositeOperation", vg, op) end
 function nvgTranslate(vg, x, y) check("nvgTranslate", vg, x, y) end
+function nvgRotate(vg, ang) check("nvgRotate", vg, ang) end
 function nvgScale(vg, sx, sy) check("nvgScale", vg, sx, sy) end
 function nvgScissor(vg, x, y, w, h) check("nvgScissor", vg, x, y, w, h) end
 function nvgResetScissor(vg) check("nvgResetScissor", vg) end
+
+NVG_CCW, NVG_CW = 1, 2
 
 NVG_ALIGN_LEFT, NVG_ALIGN_CENTER, NVG_ALIGN_RIGHT, NVG_ALIGN_TOP = 1, 2, 4, 8
 NVG_LIGHTER, NVG_SOURCE_OVER = 6, 0
@@ -276,6 +293,7 @@ local World = require("game/World")
 local Map = require("game/Map")
 local Save = require("game/Save")
 local Hud = require("ui/Hud")
+local Camera = require("render/Camera")
 assert(State.data, "启动后没有存档数据")
 assert(Save.status == "ready", "无云时应直接就绪")
 
@@ -293,44 +311,64 @@ walkCheck(root)
 
 -- 假布局：360×780 基准像素（1080×2340 ÷ 3）
 local SW, SH = 360, 780
-local scene, modal, boxfx
+local scene, modal, boxfx, showcase
 local navButtons, topBoxes = {}, {}
 for _, w in ipairs(widgets) do
     if w.HandleTap then scene = w end
-    if w.nHits ~= nil then modal = w end
+    if w.props and w.props.id == "modal" then modal = w end
     if w.Play then boxfx = w end
+    if w.PlayBook then showcase = w end
 end
-assert(scene and modal and boxfx, "找不到场景 / 弹窗 / 开盒特效控件")
-scene._layout = { x = 0, y = 42, w = SW, h = SH - 42 - 72 }
+assert(scene and modal and boxfx and showcase, "找不到场景 / 弹窗 / 开盒 / 展示控件")
+scene._layout = { x = 0, y = 44, w = SW, h = SH - 44 - 72 }
+Camera.SetViewport(scene._layout.x, scene._layout.y, scene._layout.w, scene._layout.h)
 modal._layout = { x = 0, y = 0, w = SW, h = SH }
 boxfx._layout = { x = 0, y = 0, w = SW, h = SH }
+showcase._layout = { x = 0, y = 0, w = SW, h = SH }
 local navX, topX = 6, 6
+local navSlotW = math.floor((SW - 8 - 16 - 68) / 4)
 for _, w in ipairs(widgets) do
     local p = w.props
-    if w.Render and not w.HandleTap and not w.nHits and not w.Play then
-        if p.onClick and p.height == 54 then
-            w._layout = { x = navX, y = SH - 63, w = 82, h = 54 }
-            navX = navX + 88
-            navButtons[#navButtons + 1] = w
-        elseif p.position == "absolute" and p.top == 2 then
-            w._layout = { x = 0, y = 44, w = SW, h = 20 }
-        elseif p.position == "absolute" and p.top == 60 then
-            w._layout = { x = 0, y = 102, w = SW, h = 26 }
-        elseif p.position == "absolute" then
+    if p and p.id == "buildTopBar" then
+        w._layout = { x = 8, y = 50, w = SW - 16, h = 56 }
+    elseif p and p.id == "buildAction" then
+        w._layout = { x = 8, y = SH - 136 - 44, w = SW - 16, h = 38 }
+    elseif p and p.id == "buildDock" then
+        w._layout = { x = 0, y = SH - 136, w = SW, h = 136 }
+    elseif w.Render and not w.HandleTap and not w.nHits and not w.Play and not w.PlayBook then
+        if p.id == "topBg" then
+            w._layout = { x = 0, y = 0, w = SW, h = 44 }
+        elseif p.id == "navBg" then
             w._layout = { x = 0, y = SH - 72, w = SW, h = 72 }
+        elseif p.id == "btnBuild" then
+            w._layout = { x = SW - 84, y = SH - 72 - 46, w = 76, h = 34 }
+        elseif p.onClick and p.id == "navShop" then
+            w._layout = { x = navX, y = SH - 66, w = 68, h = 66 }
+            navX = navX + 68 + 4
+            navButtons[#navButtons + 1] = w
+        elseif p.onClick and p.height == 58 then
+            w._layout = { x = navX, y = SH - 64, w = navSlotW, h = 58 }
+            navX = navX + navSlotW + 4
+            navButtons[#navButtons + 1] = w
+        elseif p.position == "absolute" and p.top == 10 then
+            w._layout = { x = 0, y = 54, w = SW, h = 22 }
+        elseif p.position == "absolute" and p.top == 36 then
+            w._layout = { x = 0, y = 80, w = SW, h = 26 }
+        elseif p.position == "absolute" and p.top == 66 then
+            w._layout = { x = 0, y = 110, w = SW, h = 28 }
         else
-            w._layout = { x = topX, y = 8, w = p.width, h = p.height }
+            w._layout = { x = topX, y = math.floor((44 - p.height) * 0.5), w = p.width, h = p.height }
             topX = topX + p.width + 4
             topBoxes[#topBoxes + 1] = w
         end
     end
 end
-assert(#navButtons == 4, "底栏应有 4 个按钮，实际 " .. #navButtons)
-assert(#topBoxes == 3)
+assert(#navButtons == 5, "底栏应有 5 个按钮，实际 " .. #navButtons)
+assert(#topBoxes == 4, "顶栏应有 4 个控件，实际 " .. #topBoxes)
 -- 平台胶囊避让：顶部 44px 内，右侧 110px 不放东西
 for _, b in ipairs(topBoxes) do
     local l = b._layout
-    assert(l.x + l.w <= SW - 110, "顶栏控件压到了平台胶囊区域")
+    assert(l.x + l.w <= SW - 110, "顶栏控件压到了平台胶囊区域: " .. tostring(b.props.id))
 end
 
 local vg = {}
@@ -367,9 +405,10 @@ local function ClickModal(kind, i)
     return false
 end
 
--- 点场景里的格子
+-- 点场景里的格子（经过 Camera 世界 ↔ 屏幕转换）
 local function TapTile(c, r)
-    scene.props.onClick(scene, { x = scene.ox + (c * 8 + 4) * scene.z, y = scene.oy + (r * 8 + 4) * scene.z })
+    local sx, sy = Camera.ToScreen(c * 8 + 4, r * 8 + 4)
+    scene:HandleTap(sx, sy)
 end
 
 local function Bot()
@@ -380,6 +419,9 @@ local function Bot()
             ClickModal("close")
         elseif cp == "shop" then
             ClickModal("ok")
+        elseif showcase:IsActive() then
+            Step(1.3)
+            showcase.props.onClick(showcase, { x = 180, y = 400 })
         elseif boxfx:IsActive() then
             boxfx.props.onClick(boxfx, { x = 1, y = 1 })   -- 跳过
             if boxfx.done then
@@ -390,31 +432,16 @@ local function Bot()
         end
         return
     end
-    local p = World.player
-    if p.moving then return end
-    local hint = World.hint
-    if hint == "deliver" then
-        local seat = Map.seats[World.hintTarget.idx]
-        TapTile(seat.chair[1], seat.chair[2])
-    elseif hint == "queue" then
-        TapTile(Map.counter.c + 1, Map.counter.r)
-    elseif hint == "brew" then
-        TapTile(Map.bar.c + 1, Map.bar.r)
-    elseif hint == "stock" then
-        local s = Map.shelves[World.hintTarget.idx]
-        TapTile(s.c, s.r)
-    elseif hint == "empty" and State.data.coins >= Config.BOXES[1].cost then
+    if World.hint == "empty" and State.data.coins >= Config.BOXES[1].cost then
         Hud.OpenShop()
-    elseif #World.orders == 0 and not (p.c == Map.counter.staff[1] and p.r == Map.counter.staff[2]) then
-        TapTile(Map.counter.c + 1, Map.counter.r)
     end
 end
 
 
 H.check, H.texts, H.fs, H.cloud = check, texts, fs, cloud
 H.MakeCloud, H.FlushCloud = MakeCloud, FlushCloud
-H.Config, H.State, H.World, H.Map, H.Save, H.Hud, H.Pix = Config, State, World, Map, Save, Hud, Pix
-H.widgets, H.scene, H.modal, H.boxfx, H.navButtons, H.topBoxes = widgets, scene, modal, boxfx, navButtons, topBoxes
+H.Config, H.State, H.World, H.Map, H.Save, H.Hud, H.Pix, H.Camera = Config, State, World, Map, Save, Hud, Pix, Camera
+H.widgets, H.scene, H.modal, H.boxfx, H.showcase, H.navButtons, H.topBoxes = widgets, scene, modal, boxfx, showcase, navButtons, topBoxes
 H.vg, H.SW, H.SH = vg, SW, SH
 H.RenderAll, H.Step, H.ClickModal, H.TapTile, H.Bot = RenderAll, Step, ClickModal, TapTile, Bot
 H.updateFn, H.ev = updateFn, ev

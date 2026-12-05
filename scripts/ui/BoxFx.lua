@@ -1,14 +1,9 @@
 -- ============================================================================
--- BoxFx.lua  开盲盒全屏特效（全屏切幕，压暗可以更深）
---
---  ① 蓄力 1.5s：盲盒越抖越凶，背后光芒旋转；光芒颜色按本次最好品质逐级「升色」
---     白 → 蓝(平装) → 紫(精装) → 金(签名)，每升一级闪一圈光环 —— 开之前就让人心跳
---  ② 爆开 0.35s：全屏白闪、盒盖飞走、彩纸四散、光柱冲天
---  ③ 翻牌：三张卡飞出 → 逐张翻开；精装/签名翻开前先颤抖、卡缝漏光（签名颤得更久）
---  ④ 揭晓特效（按品质）：
---     盗版 灰烟+歪斜+盖「盗版」章 / 二手 扬尘 / 平装 蓝色星环 / 精装 紫光柱+升星+轻震
---     签名 白闪+金色旋转光芒+金纸雨+卡面扫光+手写签名逐笔出现+「限量签名版!」横幅+强震
---  点击：蓄力中点击 → 直接爆开；翻牌中点击 → 立即翻完；结束后按钮「收下」「再开一盒」
+-- BoxFx.lua  V2 开盲盒全屏演出：
+--   ① 蓄力(0.9s + 可选升级预兆 +0.4s/级) → ② 开盖(0.3s) → ③ 落位展台(0.4s)
+--   → ④ 品质从低到高逐本撕纸揭晓（Q1~Q4 展台叠加特效；Q5/Q6 进入 Showcase 全屏演出）
+--   → ⑤ 展台总览（书下方奶油价签 + 品质 NEW + 收下 / 再开一盒 / 放进展柜）
+--   严格每帧零分配：书状态、粒子池、预兆链、按钮文案与样式表全部预建缓存
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
@@ -24,239 +19,352 @@ local C = Pix.C
 
 local BoxFx = UI.Widget:Extend("BoxFx")
 
-local T_CHARGE = 1.5
-local T_BURST = 0.35
-local T_FLY = 0.4
-local T_FLIP = 0.26
-local CARD_W, CARD_H, CARD_GAP = 106, 166, 8      -- 三张卡占满 334/360 宽，3:4 书封 72×96
-local MAX_P = 180
+local T_CHARGE_BASE = 0.9
+local T_OMEN_STEP   = 0.4
+local T_BURST       = 0.3
+local T_FLY         = 0.4
+local T_TEAR        = 0.25
+local T_WAIT_REVEAL = 0.6
+local MAX_P         = 180
 
-local CARD_ART = { "card_q1", "card_q2", "card_q3", "card_q4", "card_q5" }
-local TIER_COL = { C.cream, C.cream, Pix.Q[3], Pix.Q[4], Pix.Q[5] }
-local SUSPENSE = { 0.12, 0.12, 0.2, 0.6, 1.0 }       -- 翻牌前颤抖时长（按品质）
-local CONFETTI = { C.red, C.gold, C.blue, C.green, C.purple, C.cream }
-local Q_BANNER = { "盗版书…", "二手书", "平装本", "精装本!", "限量签名版!" }
-local COL_SMOKE = { 150, 146, 140 }
-local COL_DUST = { 196, 166, 120 }
-local COL_STAMP = { 200, 80, 70 }
--- 横幅面板参数（按品质预建，渲染时不分配）
-local BANNER_OPT = {}
-for q = 1, 5 do
-    BANNER_OPT[q] = { frame = Pix.Q[q], frameHi = C.white, fill = C.ink, fillLo = C.ink, art = "ui_banner" }
-end
-
--- 粒子种类
 local K_CONF, K_SPARK, K_PUFF, K_GOLD = 1, 2, 3, 4
+local REVEAL_DUR = { 0.3, 0.4, 0.5, 0.9, 0.8, 0.8 }
+local CONFETTI = { C.red, C.gold, C.blue, C.green, C.purple, C.cream }
+local PLINTH_WOOD = { 108, 66, 44 }
+local PLINTH_TOP  = { 142, 92, 58 }
+local TAG_BG      = { 255, 246, 228 }
+local TAG_SHADOW  = { 24, 16, 14 }
+local OPT_TAG_TITLE = { bold = true, alpha = 255 }
+local OPT_TAG_PRICE = { bold = true, alpha = 255 }
+local OPT_HINT      = { bold = false, outline = C.ink, outlineW = 1.5, alpha = 220 }
+local OPT_BTN       = { bold = true, outline = C.ink, outlineW = 1.5, alpha = 255 }
+local OPT_NEW       = { bold = true, alpha = 255 }
+
+local function EaseOutBack(u)
+    if u >= 1 then return 1 end
+    local c1, c3 = 1.70158, 2.70158
+    local x = u - 1
+    return 1 + c3 * x * x * x + c1 * x * x
+end
 
 function BoxFx:Init(props)
     props = props or {}
     props.onClick = function(widget, event) widget:HandleClick(event.x, event.y) end
     UI.Widget.Init(self, props)
     self.active = false
+    self.phase = "idle"     -- charge / burst / fly / reveal / done
     self.t = 0
-    self.results = {}
+    self.phaseT = 0
+    self.boxId = 1
+    self.bestQ = 1
+    self.chargeDur = T_CHARGE_BASE
+    self.omenChain = { 1, 1, 1 }
+    self.omenCount = 1
+    self.omenIdx = 1
+    self.curReveal = 1
+    self.waitRevealT = 0
+    self.shakeT = 0
+    self.shakeAmp = 0
+    self.flashA = 0
+    self.flashCol = C.white
+    self.done = false
+    self.showcase_ = nil
+    self.onCollect = nil
+    self.onAgain = nil
+    self.againStr = "再开一盒"
+
     self.cards = {}
     for i = 1, 3 do
-        self.cards[i] = { x = 0, y = 0, tx = 0, ty = 0, flipAt = 0, revealAt = 99, revealed = false, fxT = 99 }
+        self.cards[i] = {
+            key = nil, q = 1, isNew = false,
+            revealed = false, tearing = false, tearT = 0, fxT = 0,
+            shownInShowcase = false,
+            nameTxt = "", priceTxt = "¥0",
+            opt = { yaw = 0, t = 0, glow = 1, signProg = 1 },
+        }
     end
     self.parts = {}
     for i = 1, MAX_P do
-        self.parts[i] = { alive = false, kind = 0, x = 0, y = 0, vx = 0, vy = 0, life = 0, max = 1, col = C.white, rot = 0 }
+        self.parts[i] = { alive = false, kind = K_SPARK, x = 0, y = 0, vx = 0, vy = 0, life = 0, max = 1, sz = 3, col = C.gold }
     end
-    self.pc = 1
-    self.shake = 0
-    self.flash = 0
-    self.hits = { again = { x = 0, y = 0, w = 0, h = 0 }, collect = { x = 0, y = 0, w = 0, h = 0 } }
-    self.cx, self.cy = 180, 300
-    self.onCollect = nil
-    self.onAgain = nil
+    self.cursor = 1
+    self.hits = {
+        collect = { x = 0, y = 0, w = 0, h = 0 },
+        again   = { x = 0, y = 0, w = 0, h = 0 },
+        cabinet = { x = 0, y = 0, w = 0, h = 0 },
+        skip    = { x = 0, y = 0, w = 0, h = 0 },
+    }
+end
+
+function BoxFx:SetShowcase(sc)
+    self.showcase_ = sc
 end
 
 function BoxFx:IsActive()
     return self.active
 end
 
--- results: { {key, isNew}, ... }
-function BoxFx:Play(boxId, results)
-    self.active = true
-    self.boxId = boxId
-    self.results = results
-    self.t = 0
-    self.phase = "charge"
-    self.best = 1
-    local box = Config.Find(Config.BOXES, boxId)
-    self.againLabel = "再开 ¥" .. (box and box.cost or 0)
-    Art.Warm("card_back")
-    Art.Warm(Sprites.BOX_ART[boxId])
-    for i, r in ipairs(results) do
-        local title, q = State.BookInfo(r.key)
-        if title then Art.Warm(Sprites.COVER_ART[title.id]) end
-        if q then
-            Art.Warm(CARD_ART[q.id])
-            if q.id > self.best then self.best = q.id end
-        end
-    end
-    -- 升色节奏：最好品质越高，升级次数越多
-    self.tierSteps = {}
-    local steps = { [3] = 0.35, [4] = 0.75, [5] = 1.15 }
-    for q = 3, self.best do self.tierSteps[#self.tierSteps + 1] = { at = steps[q], q = q } end
-    self.tier = 1
-    self.ringT = 99
-    self.shake, self.flash = 0, 0
-    self.signedT = 99
-    self.bannerQ = nil
-    self.bannerT = 99
-    for _, p in ipairs(self.parts) do p.alive = false end
-    for i, c in ipairs(self.cards) do
-        c.revealed = false
-        c.fxT = 99
-        c.revealAt = 99
-        c.flipAt = 99
-        c.show = results[i] ~= nil
-        c.priceStr = c.show and ("¥" .. State.BookPrice(results[i].key)) or ""
-    end
-    self.done = false
-    self:Show()
-    Audio.Play("box_charge", 0.75)
-    print(string.format("[BoxFx] 开盒 #%d，最好品质 %d", boxId, self.best))
-end
-
-function BoxFx:Close()
-    self.active = false
-    self:Hide()
-end
-
--- ---------------------------------------------------------------- 粒子
-function BoxFx:Emit(kind, x, y, vx, vy, life, col)
-    local p = self.parts[self.pc]
-    self.pc = self.pc % MAX_P + 1
-    p.alive, p.kind, p.x, p.y, p.vx, p.vy, p.life, p.max, p.col = true, kind, x, y, vx, vy, life, life, col
-    p.rot = random() * pi
+function BoxFx:Emit(kind, x, y, vx, vy, life, sz, col)
+    local p = self.parts[self.cursor]
+    self.cursor = self.cursor % MAX_P + 1
+    p.alive, p.kind, p.x, p.y, p.vx, p.vy = true, kind, x, y, vx, vy
+    p.life, p.max, p.sz = life, max(0.05, life), sz or 3
+    p.col = col or C.gold
 end
 
 function BoxFx:Burst(kind, x, y, n, speed, life, col)
     for k = 1, n do
         local a = random() * pi * 2
-        local sp = speed * (0.4 + random() * 0.6)
+        local sp = speed * (0.45 + random() * 0.65)
         local c = col or CONFETTI[(k % #CONFETTI) + 1]
-        self:Emit(kind, x, y, cos(a) * sp, sin(a) * sp - speed * 0.25, life * (0.7 + random() * 0.5), c)
+        self:Emit(kind, x, y, cos(a) * sp, sin(a) * sp - speed * 0.25, life * (0.7 + random() * 0.5), 3 + random(0, 2), c)
     end
 end
 
--- ---------------------------------------------------------------- 时间线
-function BoxFx:StartBurst()
-    self.phase = "burst"
-    self.burstT = 0
-    self.flash = 1
-    self.shake = 0.25
-    Audio.Play("box_open", 0.9)
-    local tc = TIER_COL[self.best]
-    self:Burst(K_CONF, self.cx, self.cy, 50, 260, 1.4)
-    self:Burst(K_SPARK, self.cx, self.cy, 20, 200, 0.8, tc)
-    -- 卡片起点 / 终点 / 翻牌时间
-    local n = #self.results
-    local total = n * CARD_W + (n - 1) * CARD_GAP
-    local x0 = self.cx - total / 2
-    local tFlip = T_BURST + T_FLY + 0.25
-    for i, c in ipairs(self.cards) do
-        if c.show then
-            c.x, c.y = self.cx - CARD_W / 2, self.cy - CARD_H / 2
-            c.tx, c.ty = x0 + (i - 1) * (CARD_W + CARD_GAP), self.cy - CARD_H / 2 + 10
-            c.flyAt = T_BURST + (i - 1) * 0.08
-            local _, q = State.BookInfo(self.results[i].key)
-            c.q = q and q.id or 1
-            c.flipAt = tFlip + SUSPENSE[c.q]
-            c.revealAt = c.flipAt + T_FLIP / 2
-            tFlip = c.revealAt + ((c.q >= 4) and 0.7 or 0.35)
+function BoxFx:TriggerCabinet(key)
+    local slot, err = State.PlaceInCabinet(key)
+    if slot then
+        Audio.Play("order", 0.8)
+    elseif err then
+        print("[BoxFx] 放进展柜: " .. tostring(err))
+    end
+end
+
+function BoxFx:Play(boxId, results, forceOmen)
+    self.boxId = boxId or 1
+    self.active = true
+    self.phase = "charge"
+    self.t = 0
+    self.phaseT = 0
+    self.done = false
+    self.curReveal = 1
+    self.waitRevealT = 0
+    self.shakeT = 0
+    self.shakeAmp = 0
+    self.flashA = 0
+    for i = 1, MAX_P do self.parts[i].alive = false end
+
+    -- 填充并按品质从低到高排序（把最好的留到最后揭晓）
+    local list = {}
+    for i = 1, 3 do
+        local r = results[i] or results[1]
+        local t, q = State.BookInfo(r.key)
+        list[i] = { key = r.key, isNew = r.isNew or false, q = q and q.id or 1, title = t, origIdx = i }
+    end
+    table.sort(list, function(a, b)
+        if a.q ~= b.q then return a.q < b.q end
+        return a.origIdx < b.origIdx
+    end)
+
+    local bestQ = 1
+    for i = 1, 3 do
+        local src = list[i]
+        local c = self.cards[i]
+        c.key = src.key
+        c.q = src.q
+        c.isNew = src.isNew
+        c.revealed = false
+        c.tearing = false
+        c.tearT = 0
+        c.fxT = 0
+        c.shownInShowcase = false
+        c.nameTxt = src.title and src.title.name or "神秘书"
+        c.priceTxt = "¥" .. Pix.NumComma(State.BookPrice(src.key))
+        c.opt.yaw, c.opt.t, c.opt.glow, c.opt.signProg = 0, 0, 1, 0
+        if src.q > bestQ then bestQ = src.q end
+    end
+    self.bestQ = bestQ
+
+    -- ①′ 升级预兆（仅 Q >= 5 时 25% 概率多级跳光，纯演出不改变 results）
+    self.omenIdx = 1
+    if bestQ >= 5 and (forceOmen == true or (forceOmen == nil and random() < 0.25)) then
+        if bestQ >= 6 then
+            self.omenChain[1], self.omenChain[2], self.omenChain[3] = 4, 5, 6
+            self.omenCount = 3
+        else
+            self.omenChain[1], self.omenChain[2] = 3, 5
+            self.omenCount = 2
         end
+    else
+        self.omenChain[1] = bestQ
+        self.omenCount = 1
     end
-    self.endAt = tFlip + 0.2
-    self.burstStart = self.t
+    self.chargeDur = T_CHARGE_BASE + (self.omenCount - 1) * T_OMEN_STEP
+
+    local box = Config.Find(Config.BOXES, self.boxId)
+    self.againStr = box and ("再开一盒 ¥" .. box.cost) or "再开一盒"
+
+    local bname = Sprites.BOX_ART[boxId] or Sprites.BOX_ART[1]
+    Art.Warm(bname)
+    Art.Warm("pedestal")
+    Art.Warm("book_wrap")
+    Audio.Play("box_charge", 0.75)
+    self:Show()
 end
 
-function BoxFx:Reveal(i, quick)
-    local c = self.cards[i]
-    if c.revealed then return end
+function BoxFx:EnterBurst()
+    self.phase = "burst"
+    self.phaseT = 0
+    local col = (self.bestQ >= 6) and C.goldHi or (Pix.Q[self.bestQ] or C.white)
+    self.flashA = (self.bestQ >= 4) and 170 or 120
+    self.flashCol = col
+    self:Burst(K_CONF, 180, 310, 28, 170, 1.1)
+    self:Burst(K_SPARK, 180, 310, 22, 130, 0.8, col)
+    Audio.Play("box_open", 0.9)
+end
+
+function BoxFx:StartCardReveal(idx)
+    local c = self.cards[idx]
+    if not c or c.tearing or c.revealed then return end
+    c.tearing = true
+    c.tearT = 0
+    c.fxT = 0
+    Audio.Play("tear", 0.75)
+end
+
+function BoxFx:FinishCardReveal(idx)
+    local c = self.cards[idx]
+    if not c or c.revealed then return end
+    c.tearing = false
     c.revealed = true
     c.fxT = 0
-    local cx, cy = c.tx + CARD_W / 2, c.ty + CARD_H / 2
     local q = c.q
+    local cx = 70 + (idx - 1) * 110
+    local cy = 320
+
+    -- 品质梯级特效（逐档叠加）
     if q == 1 then
-        self:Burst(K_PUFF, cx, cy, quick and 4 or 10, 60, 0.9, COL_SMOKE)
-    elseif q == 2 then
-        self:Burst(K_PUFF, cx, cy + 30, quick and 3 or 8, 50, 0.8, COL_DUST)
-    elseif q == 3 then
-        self:Burst(K_SPARK, cx, cy, quick and 6 or 14, 110, 0.7, Pix.Q[3])
-    elseif q == 4 then
-        self:Burst(K_SPARK, cx, cy, quick and 8 or 18, 130, 0.9, Pix.Q[4])
-        self.shake = max(self.shake, quick and 0 or 0.15)
-    else
-        self:Burst(K_SPARK, cx, cy, 24, 180, 1.0, C.goldHi)
-        if not quick then
-            self.flash = max(self.flash, 0.8)
-            self.shake = max(self.shake, 0.45)
-            self.signedT = 0
+        self:Burst(K_PUFF, cx, cy, 8, 28, 0.5, C.dim)
+    elseif q >= 2 then
+        self:Burst(K_SPARK, cx, cy, 6, 48, 0.55, Pix.Q[2])
+        if q >= 3 then
+            self:Burst(K_SPARK, cx, cy - 20, 6, 70, 0.6, Pix.Q[3])
+            Audio.Play("ding", 0.6)
         end
-    end
-    if q >= 4 and not quick then Audio.Play("rare", 0.95)
-    elseif not quick then Audio.Play("page", 0.65) end
-    if q >= 3 and (self.bannerQ == nil or q >= self.bannerQ) then
-        self.bannerQ, self.bannerT = q, 0
+        if q >= 4 then
+            self:Burst(K_SPARK, cx, cy, 12, 95, 0.85, Pix.Q[4])
+            self.flashA = max(self.flashA, 55) -- 20% 紫色闪光
+            self.flashCol = Pix.Q[4]
+            self.shakeT = 0.15
+            self.shakeAmp = 2
+            Audio.Play("card_flip", 0.7)
+        end
+        if q >= 5 and self.showcase_ and not c.shownInShowcase then
+            c.shownInShowcase = true
+            local onDone = function()
+                self:AdvanceReveal()
+            end
+            local onCab = function(k)
+                self:TriggerCabinet(k)
+                self:AdvanceReveal()
+            end
+            self.showcase_:PlayBook(c.key, c.isNew, onDone, onCab)
+        end
     end
 end
 
-function BoxFx:SkipAll()
-    for i, c in ipairs(self.cards) do
-        if c.show and not c.revealed then
-            c.flipAt = -1
-            self:Reveal(i, true)
-        end
+function BoxFx:AdvanceReveal()
+    while self.curReveal <= 3 and self.cards[self.curReveal].revealed do
+        self.curReveal = self.curReveal + 1
     end
-    self.endAt = (self.t - (self.burstStart or 0))
+    if self.curReveal > 3 then
+        self.phase = "done"
+        self.phaseT = 0
+        self.done = true
+    else
+        self.waitRevealT = 0
+    end
+end
+
+function BoxFx:SkipToDone()
+    if self.showcase_ and self.showcase_:IsActive() then return end
+    for i = 1, 3 do
+        local c = self.cards[i]
+        c.tearing = false
+        c.revealed = true
+        c.fxT = 1.0
+        c.opt.yaw = 0
+        c.opt.signProg = 1
+    end
+    self.curReveal = 4
+    self.phase = "done"
+    self.done = true
+    self.phaseT = 0
 end
 
 function BoxFx:Tick(dt)
     if not self.active then return end
+    -- 全屏演出播放期间由 Showcase 主导，暂停 BoxFx 阶段计时
+    if self.showcase_ and self.showcase_:IsActive() then return end
+
     self.t = self.t + dt
-    self.shake = max(0, self.shake - dt)
-    self.flash = max(0, self.flash - dt * 2.5)
-    self.ringT = self.ringT + dt
-    self.signedT = self.signedT + dt
-    self.bannerT = self.bannerT + dt
+    self.phaseT = self.phaseT + dt
+    if self.flashA > 0 then self.flashA = max(0, self.flashA - 420 * dt) end
+    if self.shakeT > 0 then self.shakeT = max(0, self.shakeT - dt) end
 
     if self.phase == "charge" then
-        for _, st in ipairs(self.tierSteps) do
-            if self.tier < st.q and self.t >= st.at then
-                self.tier = st.q
-                self.ringT = 0
-                self:Burst(K_SPARK, self.cx, self.cy, 8, 120, 0.5, TIER_COL[st.q])
+        if self.omenCount > 1 and self.phaseT >= T_CHARGE_BASE * 0.45 then
+            local stepSpan = (self.chargeDur - T_CHARGE_BASE * 0.45) / self.omenCount
+            local wantIdx = min(self.omenCount, 1 + floor((self.phaseT - T_CHARGE_BASE * 0.45) / max(0.05, stepSpan)))
+            if wantIdx > self.omenIdx then
+                self.omenIdx = wantIdx
+                Audio.Play("omen", 0.7)
             end
         end
-        if self.t >= T_CHARGE then self:StartBurst() end
-    else
-        local bt = self.t - self.burstStart
-        if self.phase == "burst" and bt >= T_BURST then self.phase = "cards" end
-        for i, c in ipairs(self.cards) do
-            if c.show and not c.revealed and bt >= c.revealAt then self:Reveal(i, false) end
-            -- 精装 / 签名翻牌前漏光
-            if c.show and not c.revealed and c.q >= 4 and bt >= c.flipAt - SUSPENSE[c.q] and bt < c.flipAt then
-                if random() < 0.5 then
-                    local ex = c.tx + ((random() < 0.5) and 0 or CARD_W)
-                    self:Emit(K_SPARK, ex, c.ty + random() * CARD_H, (ex > c.tx + 1) and 40 or -40, -10, 0.4,
-                        Pix.Q[c.q])
+        if self.phaseT >= self.chargeDur then
+            self:EnterBurst()
+        end
+    elseif self.phase == "burst" then
+        if self.phaseT >= T_BURST then
+            self.phase = "fly"
+            self.phaseT = 0
+        end
+    elseif self.phase == "fly" then
+        if self.phaseT >= T_FLY then
+            self.phase = "reveal"
+            self.phaseT = 0
+            self.curReveal = 1
+            self.waitRevealT = T_WAIT_REVEAL * 0.6
+        end
+    elseif self.phase == "reveal" then
+        if self.curReveal <= 3 then
+            local c = self.cards[self.curReveal]
+            if not c.revealed and not c.tearing then
+                self.waitRevealT = self.waitRevealT + dt
+                if self.waitRevealT >= T_WAIT_REVEAL then
+                    self:StartCardReveal(self.curReveal)
+                end
+            elseif c.tearing then
+                c.tearT = c.tearT + dt
+                if c.tearT >= T_TEAR then
+                    self:FinishCardReveal(self.curReveal)
+                end
+            elseif c.revealed then
+                c.fxT = c.fxT + dt
+                if c.fxT >= (REVEAL_DUR[c.q] or 0.5) then
+                    self:AdvanceReveal()
                 end
             end
-        end
-        if not self.done and bt >= self.endAt then self.done = true end
-        -- 签名版：金纸雨
-        if self.signedT < 2.5 and random() < 0.7 then
-            local l = self:GetAbsoluteLayout()
-            self:Emit(K_GOLD, l.x + random() * l.w, l.y - 4, (random() - 0.5) * 30, 60 + random() * 60, 3.0,
-                (random() < 0.5) and C.gold or C.goldHi)
+        else
+            self:AdvanceReveal()
         end
     end
 
-    for _, p in ipairs(self.parts) do
+    for i = 1, 3 do
+        local c = self.cards[i]
+        c.opt.t = self.t
+        if c.revealed then
+            if c.q == 4 and c.fxT < 0.55 then
+                c.opt.yaw = (c.fxT / 0.55) * 2
+            else
+                c.opt.yaw = 0
+            end
+            c.opt.signProg = (c.q == 5) and min(1, c.fxT / 0.6) or 1
+        end
+    end
+
+    for i = 1, MAX_P do
+        local p = self.parts[i]
         if p.alive then
             p.life = p.life - dt
             if p.life <= 0 then
@@ -264,345 +372,305 @@ function BoxFx:Tick(dt)
             else
                 p.x = p.x + p.vx * dt
                 p.y = p.y + p.vy * dt
-                p.rot = p.rot + dt * 8
                 if p.kind == K_CONF then
-                    p.vy = p.vy + 260 * dt
-                    p.vx = p.vx * 0.98
-                elseif p.kind == K_GOLD then
-                    p.vx = p.vx + sin(self.t * 3 + p.rot) * 20 * dt
-                elseif p.kind == K_PUFF then
-                    p.vx, p.vy = p.vx * 0.94, p.vy * 0.94 - 8 * dt
+                    p.vy = p.vy + 140 * dt
+                    p.vx = p.vx * 0.985
                 end
             end
         end
     end
 end
 
--- ---------------------------------------------------------------- 点击
-local function Inside(h, x, y)
-    return x >= h.x and x <= h.x + h.w and y >= h.y and y <= h.y + h.h
+function BoxFx:Close()
+    self.active = false
+    self.done = false
+    self.phase = "idle"
+    self:Hide()
 end
 
 function BoxFx:HandleClick(x, y)
     if not self.active then return end
+    if self.showcase_ and self.showcase_:IsActive() then
+        self.showcase_:HandleClick(x, y)
+        return
+    end
+    local sk = self.hits.skip
+    if self.phase ~= "done" and sk.w > 0 and x >= sk.x and x <= sk.x + sk.w and y >= sk.y and y <= sk.y + sk.h then
+        Audio.Play("click", 0.55)
+        self:SkipToDone()
+        return
+    end
+
     if self.phase == "charge" then
-        self.t = T_CHARGE
-        for _, st in ipairs(self.tierSteps) do self.tier = max(self.tier, st.q) end
-        self:StartBurst()
-        return
-    end
-    if not self.done then
-        self:SkipAll()
-        return
-    end
-    if Inside(self.hits.collect, x, y) then
-        self:Close()
-        if self.onCollect then self.onCollect() end
-    elseif Inside(self.hits.again, x, y) then
-        local box = Config.Find(Config.BOXES, self.boxId)
-        if box and State.data.coins >= box.cost and self.onAgain then
-            self.onAgain(self.boxId)
+        self:EnterBurst()
+    elseif self.phase == "burst" or self.phase == "fly" then
+        self.phase = "reveal"
+        self.curReveal = 1
+        self:StartCardReveal(1)
+    elseif self.phase == "reveal" then
+        local c = self.cards[self.curReveal]
+        if c then
+            if not c.tearing and not c.revealed then
+                self:StartCardReveal(self.curReveal)
+            elseif c.tearing then
+                c.tearT = T_TEAR
+                self:FinishCardReveal(self.curReveal)
+            else
+                self:AdvanceReveal()
+            end
+        end
+    elseif self.phase == "done" then
+        local col = self.hits.collect
+        local aga = self.hits.again
+        local cab = self.hits.cabinet
+        if x >= col.x and x <= col.x + col.w and y >= col.y and y <= col.y + col.h then
+            Audio.Play("click", 0.65)
+            local fn = self.onCollect
+            self:Close()
+            if fn then fn() end
+        elseif aga.w > 0 and x >= aga.x and x <= aga.x + aga.w and y >= aga.y and y <= aga.y + aga.h then
+            local box = Config.Find(Config.BOXES, self.boxId)
+            if box and State.BoxUnlocked(box.id) and State.data.coins >= box.cost then
+                Audio.Play("click", 0.65)
+                if self.onAgain then self.onAgain(self.boxId) end
+            end
+        elseif cab.w > 0 and x >= cab.x and x <= cab.x + cab.w and y >= cab.y and y <= cab.y + cab.h then
+            for i = 3, 1, -1 do
+                if self.cards[i].q >= Config.Q_HARD and State.HasFreeCabinet() then
+                    self:TriggerCabinet(self.cards[i].key)
+                    break
+                end
+            end
         end
     end
 end
 
--- ---------------------------------------------------------------- 绘制
-local function Rays(nvg, cx, cy, n, rot, len, col, a)
-    local half = pi / n * 0.45
-    for k = 0, n - 1 do
-        local ang = rot + k * 2 * pi / n
-        Pix.Tri(nvg, cx, cy,
-            cx + cos(ang - half) * len, cy + sin(ang - half) * len,
-            cx + cos(ang + half) * len, cy + sin(ang + half) * len, col, a)
-    end
-end
-
-local function Pillar(nvg, cx, top, bottom, w, col, a)
-    if nvgLinearGradient and nvgFillPaint then
-        local paint = nvgLinearGradient(nvg, cx, top, cx, bottom, Pix.rgba(col, 0), Pix.rgba(col, a))
+local function DrawSmoothBtn(nvg, x, y, w, h, fill, stroke, label, enabled)
+    local a = enabled and 255 or 140
+    if nvgRoundedRect then
         nvgBeginPath(nvg)
-        nvgRect(nvg, cx - w / 2, top, w, bottom - top)
-        nvgFillPaint(nvg, paint)
+        nvgRoundedRect(nvg, x, y + 3, w, h, 12)
+        nvgFillColor(nvg, Pix.rgba(C.ink, 140))
         nvgFill(nvg)
+        nvgBeginPath(nvg)
+        nvgRoundedRect(nvg, x, y, w, h, 12)
+        nvgFillColor(nvg, Pix.rgba(fill, a))
+        nvgFill(nvg)
+        if nvgStroke then
+            nvgBeginPath(nvg)
+            nvgRoundedRect(nvg, x, y, w, h, 12)
+            nvgStrokeWidth(nvg, 1.8)
+            nvgStrokeColor(nvg, Pix.rgba(stroke, a))
+            nvgStroke(nvg)
+        end
     else
-        for k = 0, 3 do
-            Pix.RectF(nvg, cx - w / 2, top + (bottom - top) * k / 4, w, (bottom - top) / 4, col, floor(a * (k + 1) / 5))
-        end
+        Pix.RectF(nvg, x, y, w, h, fill, a)
     end
-end
-
-local function EaseOutBack(x)
-    local c1 = 1.70158
-    local c3 = c1 + 1
-    return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
-end
-
-function BoxFx:DrawCardBack(nvg, x, y, w, h)
-    if Art.Draw(nvg, "card_back", x, y, w, h) then return end
-    Pix.Rect(nvg, x, y, w, h, C.ink)
-    Pix.Rect(nvg, x + 2, y + 2, w - 4, h - 4, C.wood2)
-    if w > 20 then
-        Pix.Frame(nvg, x + 5, y + 5, w - 10, h - 10, C.gold, 255, 1)
-        for k = 0, 3 do Pix.Rect(nvg, x + 8, y + 14 + k * 38, w - 16, 1, C.wood1) end
-        Pix.TextOutline(nvg, x + w / 2, y + h / 2 - 12, "?", 24, C.goldHi, "center")
-    end
-end
-
-local function DrawSweepAndSig(nvg, cx, cy, cw, ch, q, t, fxT)
-    if q >= 4 then
-        local period = (q == 5) and 1.4 or 2.2
-        local ph = (t % period) / period
-        local sx = cx - 20 + ph * (cw + 40)
-        if nvgScissor and nvgResetScissor then
-            nvgScissor(nvg, cx, cy, cw, ch)
-            Pix.RectF(nvg, sx, cy, 6, ch, C.white, 110)
-            Pix.RectF(nvg, sx + 9, cy, 3, ch, C.white, 70)
-            nvgResetScissor(nvg)
-        elseif sx > cx and sx < cx + cw - 8 then
-            Pix.RectF(nvg, sx, cy, 4, ch, C.white, 110)
-            Pix.RectF(nvg, sx + 6, cy, 2, ch, C.white, 70)
-        end
-    end
-    if q == 5 then
-        local k = cw / 72
-        local prog = min(1, max(0, fxT - 0.2) / 0.8)
-        local px0, py0 = cx + 8 * k, cy + 80 * k
-        local drawn = floor(prog * 8)
-        for step = 0, drawn - 1 do
-            local sx = px0 + step * 5 * k
-            local sy = py0 + floor(sin(step * 1.7) * 3 * k)
-            Pix.RectF(nvg, sx, sy, 5 * k, max(2, 2 * k), C.textDk)
-        end
-    end
-end
-
-function BoxFx:DrawCardFace(nvg, i, x, y, w, h, full)
-    local r = self.results[i]
-    local c = self.cards[i]
-    local title, quality = State.BookInfo(r.key)
-    if not title then return end
-    local q = quality.id
-    local qc = Pix.Q[q]
-    local frameName = CARD_ART[q]
-    local hasFrame = Art.Has(frameName)
-    local kx, ky = w / CARD_W, h / CARD_H
-    local tilt = (full and q == 1 and c.fxT < 0.5) and floor(sin(c.fxT * 40) * 2) or 0
-    local float = (full and q == 5) and floor(sin(self.t * 3) * 2) or 0
-    local cx, cy, cw, ch = x + 17 * kx + tilt, y + 26 * ky + float, 72 * kx, 96 * ky
-
-    local drewFrame = false
-    if hasFrame then
-        Sprites.Cover(nvg, r.key, cx - 2 * kx, cy - 2 * ky, cw + 4 * kx, ch + 4 * ky, self.t)
-        if full then DrawSweepAndSig(nvg, cx, cy, cw, ch, q, self.t, c.fxT) end
-        drewFrame = Art.Draw(nvg, frameName, x, y, w, h)
-    end
-    if not drewFrame then
-        Pix.Rect(nvg, x, y, w, h, C.ink)
-        Pix.Rect(nvg, x + 2, y + 2, w - 4, h - 4, qc)
-        Pix.Rect(nvg, x + 5, y + 5, w - 10, h - 10, C.ink)
-        Pix.Rect(nvg, x + 6, y + 6, w - 12, h - 12, C.paper)
-        if not full then return end
-        Sprites.Cover(nvg, r.key, cx, cy, cw, ch, self.t)
-        DrawSweepAndSig(nvg, cx, cy, cw, ch, q, self.t, c.fxT)
-    end
-    if not full then return end
-
-    -- 签名版：边框跑马灯
-    if q == 5 then
-        local k = floor(self.t * 12)
-        for s = 0, 7 do
-            local pos = (k + s * 9) % ((w + h) * 2 // 6)
-            local px, py
-            local per = pos * 6
-            if per < w then px, py = x + per, y + 2
-            elseif per < w + h then px, py = x + w - 4, y + per - w
-            elseif per < 2 * w + h then px, py = x + w - (per - w - h), y + h - 4
-            else px, py = x + 2, y + h - (per - 2 * w - h) end
-            Pix.Rect(nvg, px, py, 2, 2, C.white)
-        end
-    end
-    -- 品质标签
-    local tag = quality.name
-    if drewFrame then
-        Pix.Text(nvg, x + w / 2, y + 9 * ky, tag, 12, C.textDk, "center", 255, false)
-    else
-        local tw = Pix.TextWidth(tag, 12) + 8
-        Pix.Rect(nvg, x + (w - tw) / 2, y + 8, tw, 16, qc)
-        Pix.Text(nvg, x + w / 2, y + 10, tag, 12, (q == 5 or q == 3) and C.textDk or C.text, "center", 255, q ~= 5 and q ~= 3)
-    end
-    -- 盗版章
-    if q == 1 then
-        local k = min(1, c.fxT / 0.2)
-        local size = (k < 1) and 24 or 12
-        Pix.TextOutline(nvg, x + w - 22, y + 30, "盗", size, COL_STAMP, "center", floor(220 * k))
-    end
-    -- 书名 + 售价
-    Pix.Text(nvg, x + w / 2, y + 130 * ky, title.name, 12, C.textDk, "center", 255, false)
-    Pix.Text(nvg, x + w / 2, y + 146 * ky, c.priceStr, 12, C.amberDk, "center", 255, false)
-    -- NEW
-    if r.isNew then
-        Pix.Rect(nvg, x + w - 30, y - 6, 32, 16, C.ink)
-        Pix.Rect(nvg, x + w - 29, y - 5, 30, 14, C.red)
-        Pix.Text(nvg, x + w - 14, y - 4, "NEW", 12, C.white, "center")
-    end
+    Pix.UiText(nvg, x + w * 0.5, y + h * 0.5 - 8, label, 15, C.cream, "center", OPT_BTN)
 end
 
 function BoxFx:Render(nvg)
     if not self.active then return end
-    Art.Tick(nvg)
     local l = self:GetAbsoluteLayout()
-    self.cx = l.x + l.w / 2
-    self.cy = l.y + l.h * 0.42
+    local scX, scY = l.w / 360, l.h / 780
+    local k = min(scX, scY)
+    local cx, cy = l.x + l.w * 0.5, l.y + l.h * 0.5
+
     local sx, sy = 0, 0
-    if self.shake > 0 then
-        local k = self.shake * 16
-        sx, sy = floor(sin(self.t * 70) * k), floor(cos(self.t * 57) * k)
+    if self.shakeT > 0 then
+        sx = sin(self.t * 60) * self.shakeAmp
+        sy = cos(self.t * 48) * self.shakeAmp
     end
-    local cx, cy = self.cx + sx, self.cy + sy
-    local box = Config.Find(Config.BOXES, self.boxId)
 
-    -- 压暗（全屏切幕）
-    local dimA = (self.phase == "charge") and floor(min(1, self.t / 0.3) * 215) or 215
-    Pix.Rect(nvg, l.x, l.y, l.w, l.h, C.ink, dimA)
+    -- 暗底（签名/孤本蓄力压得更深）
+    local bgA = (self.phase == "charge" and self.bestQ >= 5) and 220 or 185
+    Pix.RectF(nvg, l.x, l.y, l.w, l.h, C.ink, bgA)
 
-    if self.phase == "charge" then
-        local tc = TIER_COL[self.tier]
-        local k = self.t / T_CHARGE
-        local add = Pix.BeginAdditive(nvg)
-        Pix.Glow(nvg, cx, cy, 110 + 30 * k, tc, add and floor(90 + 90 * k) or 70)
-        Rays(nvg, cx, cy, 12, self.t * (0.8 + 2 * k), 160 + 40 * k, tc, floor(40 + 60 * k))
-        Pix.EndAdditive(nvg)
-        -- 升色光环
-        if self.ringT < 0.4 then
-            local rr = floor(40 + self.ringT * 300)
-            Pix.Frame(nvg, cx - rr, cy - rr, rr * 2, rr * 2, tc, floor(255 * (1 - self.ringT / 0.4)), 3)
+    -- 跳过按钮（非 done 状态）
+    if self.phase ~= "done" then
+        local sw, sh = 58 * k, 26 * k
+        local bx, by = l.x + l.w - sw - 16 * k, l.y + 54 * k
+        self.hits.skip.x, self.hits.skip.y, self.hits.skip.w, self.hits.skip.h = bx, by, sw, sh
+        if nvgRoundedRect then
+            nvgBeginPath(nvg)
+            nvgRoundedRect(nvg, bx, by, sw, sh, 10)
+            nvgFillColor(nvg, Pix.rgba(C.wood1, 210))
+            nvgFill(nvg)
         end
-        -- 盒子：越来越抖，偶尔跳一下
-        local amp = 1 + 6 * k
-        local bx = floor(sin(self.t * 48) * amp)
-        local hop = (k > 0.6) and floor(math.abs(sin(self.t * 9)) * 6 * k) or 0
-        local bs = 8
-        Sprites.Box(nvg, cx - 8 * bs + bx, cy - 8 * bs - hop, bs, self.boxId, self.t, 0)
-        Pix.TextOutline(nvg, cx, l.y + l.h * 0.72, box and box.name or "", 24, C.cream, "center")
-        Pix.Text(nvg, cx, l.y + l.h * 0.72 + 32, "点击开启", 12, C.dim, "center")
+        Pix.UiText(nvg, bx + sw * 0.5, by + 5 * k, "跳过", 13, C.cream, "center", OPT_HINT)
     else
-        local bt = self.t - self.burstStart
-        local tc = TIER_COL[self.best]
-        -- 背后光芒（最好品质色）
-        local add = Pix.BeginAdditive(nvg)
-        local ra = (self.best >= 4) and 90 or 50
-        Rays(nvg, cx, cy, 14, self.t * 0.6, 260, tc, ra)
-        Pix.Glow(nvg, cx, cy, 160, tc, add and 90 or 50)
-        -- 爆开光柱
-        if bt < 1.0 then
-            Pillar(nvg, cx, l.y, cy + 20, 60 * (1 - bt), tc, floor(200 * (1 - bt)))
+        self.hits.skip.w = 0
+    end
+
+    if self.phase == "charge" or self.phase == "burst" then
+        local u = (self.phase == "charge") and min(1, self.phaseT / self.chargeDur) or 1
+        local omenQ = self.omenChain[self.omenIdx] or self.bestQ
+        local qCol = (omenQ >= 6) and Pix.Rainbow(self.t * 0.8) or (Pix.Q[omenQ] or C.cream)
+        local floatY = (omenQ >= 6) and (-14 * k - sin(self.t * 5) * 4) or ((omenQ >= 4) and (-math.abs(sin(self.t * 7)) * 10 * u) or 0)
+        local shake = (self.phase == "charge") and (1.5 + u * 5) or 0
+        local bx = cx + sin(self.t * 58) * shake + sx
+        local by = cy - 20 * k + floatY + sy
+
+        -- 签名以上地面金光环；孤本加彩虹裂缝
+        if omenQ >= 5 and nvgEllipse then
+            Pix.BeginAdditive(nvg)
+            Pix.Glow(nvg, cx, cy + 56 * k, (70 + u * 50) * k, qCol, 120)
+            Pix.EndAdditive(nvg)
         end
-        Pix.EndAdditive(nvg)
-        -- 盒盖飞走 / 盒身下沉淡出
-        if bt < 0.6 then
-            local k = bt / 0.6
-            local bs = 8
-            nvgSave(nvg)
-            nvgGlobalAlpha(nvg, 1 - k)
-            Sprites.Box(nvg, cx - 8 * bs, cy - 8 * bs + floor(k * 40), bs, self.boxId, self.t, floor(k * 30))
-            nvgRestore(nvg)
+        Pix.Glow(nvg, bx, by, (60 + u * 80) * k, qCol, floor(80 + u * 130))
+
+        local s = floor((5 + u * 1.4) * k + 0.5)
+        local lid = (self.phase == "burst") and (self.phaseT / T_BURST * 24) or (u * 2.5)
+        local bidArt = (self.boxId <= 3) and self.boxId or 3
+        Sprites.Box(nvg, bx - 8 * s, by - 8 * s, s, bidArt, self.t, lid)
+
+        if self.phase == "charge" then
+            Pix.UiText(nvg, cx, cy + 120 * k, "点击立刻开盒", 14, C.cream, "center", OPT_HINT)
         end
-        -- 卡片
-        for i, c in ipairs(self.cards) do
-            if c.show and bt >= c.flyAt then
-                local fk = min(1, (bt - c.flyAt) / T_FLY)
-                local e = EaseOutBack(fk)
-                local x = c.x + (c.tx - c.x) * e + sx
-                local y = c.y + (c.ty - c.y) * e + sy
-                -- 精装 / 签名：光柱
-                if c.revealed and c.q >= 4 and c.fxT < 1.2 then
+    else
+        -- 展台 + 三本书（fly / reveal / done）
+        local pedW, pedH = 336 * scX, 42 * scY
+        local pedX, pedY = cx - pedW * 0.5 + sx, l.y + 422 * scY + sy
+        if not Art.Draw(nvg, "pedestal", pedX, pedY, pedW, pedH) then
+            if nvgRoundedRect then
+                nvgBeginPath(nvg)
+                nvgRoundedRect(nvg, pedX, pedY + 8, pedW, pedH - 8, 8)
+                nvgFillColor(nvg, Pix.rgba(PLINTH_WOOD, 255))
+                nvgFill(nvg)
+                nvgBeginPath(nvg)
+                nvgRoundedRect(nvg, pedX + 4, pedY, pedW - 8, 12, 4)
+                nvgFillColor(nvg, Pix.rgba(PLINTH_TOP, 255))
+                nvgFill(nvg)
+                Pix.RectF(nvg, pedX + 10, pedY + 14, pedW - 20, 2, C.gold, 200)
+            else
+                Pix.RectF(nvg, pedX, pedY, pedW, pedH, PLINTH_WOOD)
+            end
+        end
+
+        local bw, bh = 86 * k, 114 * k
+        local gap = 22 * k
+        local totalW = 3 * bw + 2 * gap
+        local bx0 = cx - totalW * 0.5 + sx
+        local bookTopY = pedY - bh - 4 * scY
+
+        for i = 1, 3 do
+            local c = self.cards[i]
+            local x = bx0 + (i - 1) * (bw + gap)
+            local y = bookTopY
+            if self.phase == "fly" then
+                local fu = EaseOutBack(min(1, self.phaseT / T_FLY))
+                x = cx - bw * 0.5 + (x - (cx - bw * 0.5)) * fu
+                y = cy - bh * 0.5 + (bookTopY - (cy - bh * 0.5)) * fu - sin(min(1, self.phaseT / T_FLY) * pi) * 40 * k
+                Sprites.BookWrap(nvg, x, y, bw, bh, 0)
+            elseif not c.revealed then
+                Sprites.Book3D(nvg, c.key, x, y, bw, bh, c.opt)
+                if c.tearing then
+                    Sprites.BookWrap(nvg, x - 3, y - 3, bw + 6, bh + 6, c.tearT / T_TEAR)
+                else
+                    Sprites.BookWrap(nvg, x - 3, y - 3, bw + 6, bh + 6, 0)
+                end
+            else
+                -- 精装阶梯追加：垂直光柱 + 后方 10 道旋转放射光
+                local qCol = (c.q >= 6) and Pix.Rainbow(self.t * 0.5) or (Pix.Q[c.q] or C.cream)
+                if c.q >= 3 then
                     Pix.BeginAdditive(nvg)
-                    Pillar(nvg, x + CARD_W / 2, l.y, y + CARD_H, CARD_W * 0.9, Pix.Q[c.q], floor(160 * (1 - c.fxT / 1.2)))
+                    Pix.RectF(nvg, x + bw * 0.12, y - 56 * k, bw * 0.76, bh + 56 * k, qCol, (c.q >= 4) and 28 or 18)
+                    Pix.RectF(nvg, x + bw * 0.24, y - 42 * k, bw * 0.52, bh + 42 * k, qCol, (c.q >= 4) and 34 or 20)
                     Pix.EndAdditive(nvg)
                 end
-                if c.revealed and c.q == 5 then
+                if c.q >= 4 then
+                    nvgSave(nvg)
+                    nvgTranslate(nvg, x + bw * 0.5, y + bh * 0.5)
                     Pix.BeginAdditive(nvg)
-                    Rays(nvg, x + CARD_W / 2, y + CARD_H / 2, 10, -self.t * 1.2, 120, C.gold, 70)
-                    Pix.EndAdditive(nvg)
-                end
-                -- 翻牌：宽度按 cos 收缩再展开
-                local w, full = CARD_W, true
-                local face = c.revealed
-                if bt >= c.flipAt and bt < c.flipAt + T_FLIP then
-                    local fp = (bt - c.flipAt) / T_FLIP
-                    w = floor(CARD_W * math.abs(cos(fp * pi)))
-                    face = fp >= 0.5
-                    full = false
-                end
-                -- 翻牌前颤抖
-                local trem = 0
-                if not c.revealed and bt < c.flipAt and bt >= c.flipAt - SUSPENSE[c.q] then
-                    trem = floor(sin(bt * 60) * ((c.q >= 4) and 3 or 1))
-                end
-                local pop = 0
-                if c.revealed and c.fxT < 0.25 then pop = floor(sin(c.fxT / 0.25 * pi) * 6) end
-                local dx = x + (CARD_W - w) / 2 + trem - pop / 2
-                local dy = y - pop
-                if w >= 4 then
-                    if face then
-                        self:DrawCardFace(nvg, i, dx, dy, w + pop, CARD_H + pop, full)
-                    else
-                        self:DrawCardBack(nvg, dx, dy, w, CARD_H)
+                    for r = 1, 10 do
+                        local a0 = self.t * 0.5 + r * (pi * 2 / 10)
+                        local a1 = a0 + 0.12
+                        Pix.Tri(nvg, 0, 0, cos(a0) * 90 * k, sin(a0) * 90 * k, cos(a1) * 90 * k, sin(a1) * 90 * k, qCol, 42)
                     end
+                    Pix.EndAdditive(nvg)
+                    nvgRestore(nvg)
                 end
+
+                Sprites.Book3D(nvg, c.key, x, y, bw, bh, c.opt)
+
+                -- 右上 NEW 角标（用品质色，不用红色）
+                if c.isNew then
+                    local nw, nh = 30 * k, 15 * k
+                    local nx, ny = x + bw - nw * 0.65, y - nh * 0.35
+                    if nvgRoundedRect then
+                        nvgBeginPath(nvg)
+                        nvgRoundedRect(nvg, nx, ny, nw, nh, 5)
+                        nvgFillColor(nvg, Pix.rgba(qCol, 245))
+                        nvgFill(nvg)
+                    end
+                    Pix.UiText(nvg, nx + nw * 0.5, ny + 1 * k, "NEW", floor(10 * k), C.ink, "center", OPT_NEW)
+                end
+
+                -- 书下方奶油色小价签（不压书封：第一行书名 14px，第二行 ¥售价 品质色）
+                local tagY = pedY + pedH + 6 * scY
+                local tagW = bw + 10 * k
+                local tagX = x - 5 * k
+                local tagH = 42 * k
+                if nvgRoundedRect then
+                    nvgBeginPath(nvg)
+                    nvgRoundedRect(nvg, tagX, tagY + 2, tagW, tagH, 8)
+                    nvgFillColor(nvg, Pix.rgba(TAG_SHADOW, 120))
+                    nvgFill(nvg)
+                    nvgBeginPath(nvg)
+                    nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, 8)
+                    nvgFillColor(nvg, Pix.rgba(TAG_BG, 248))
+                    nvgFill(nvg)
+                else
+                    Pix.RectF(nvg, tagX, tagY, tagW, tagH, TAG_BG, 248)
+                end
+                Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 5 * k, c.nameTxt, floor(14 * k), C.textDk, "center", OPT_TAG_TITLE)
+                Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 23 * k, c.priceTxt, floor(13 * k),
+                    (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
             end
         end
-        -- 横幅（揭晓到平装及以上）
-        if self.bannerQ and self.bannerT < 99 then
-            local q = self.bannerQ
-            local drop = min(1, self.bannerT / 0.35)
-            local by = l.y + l.h * 0.12 - floor((1 - EaseOutBack(drop)) * 60)
-            local text = Q_BANNER[q]
-            local tw = Pix.TextWidth(text, 24) + 40
-            Pix.Panel(nvg, cx - tw / 2, by, tw, 40, BANNER_OPT[q])
-            Pix.TextOutline(nvg, cx, by + 8, text, 24, (q == 5) and C.goldHi or Pix.Q[q], "center")
-        end
-        -- 结束按钮
-        if self.done then
-            local bw, bh = 128, 44
-            local by = floor(l.y + l.h * 0.80)
-            local x1 = floor(cx - bw - 6)
-            local x2 = floor(cx + 6)
-            local canAgain = box and State.data.coins >= box.cost
-            local d1 = Pix.Button(nvg, x1, by, bw, bh, "normal", false)
-            Pix.Text(nvg, x1 + bw / 2, by + 14 + d1, "收下", 12, C.text, "center")
-            local d2 = Pix.Button(nvg, x2, by, bw, bh, canAgain and "primary" or "disabled", false)
-            local label = canAgain and self.againLabel or "金币不足"
-            Pix.Text(nvg, x2 + bw / 2, by + 14 + d2, label, 12, C.text, "center")
-            local h1, h2 = self.hits.collect, self.hits.again
-            h1.x, h1.y, h1.w, h1.h = x1, by, bw, bh
-            h2.x, h2.y, h2.w, h2.h = x2, by, bw, bh
-        else
-            Pix.Text(nvg, cx, l.y + l.h * 0.80 + 14, "点击跳过", 12, C.dim, "center")
+
+        if self.phase == "reveal" then
+            Pix.UiText(nvg, cx, pedY + pedH + 66 * scY, "点击拆开或跳过", 14, C.cream, "center", OPT_HINT)
+        elseif self.phase == "done" then
+            -- 底部按钮：收下 / 再开一盒 / 放进展柜（如有签名以上且展柜有空位）
+            local hasHigh = self.bestQ >= Config.Q_HARD and State.CabinetsUnlocked() and State.HasFreeCabinet()
+            local box = Config.Find(Config.BOXES, self.boxId)
+            local canAgain = box and State.BoxUnlocked(box.id) and State.data.coins >= box.cost
+            local by = l.y + l.h - 102 * scY
+            local bhBtn = 44 * scY
+            local rowW = l.w - 36 * scX
+            if hasHigh then
+                local bw3 = (rowW - 16 * scX) / 3
+                local x1 = l.x + 18 * scX
+                self.hits.collect.x, self.hits.collect.y, self.hits.collect.w, self.hits.collect.h = x1, by, bw3, bhBtn
+                self.hits.cabinet.x, self.hits.cabinet.y, self.hits.cabinet.w, self.hits.cabinet.h = x1 + bw3 + 8 * scX, by, bw3, bhBtn
+                self.hits.again.x, self.hits.again.y, self.hits.again.w, self.hits.again.h = x1 + 2 * (bw3 + 8 * scX), by, bw3, bhBtn
+                DrawSmoothBtn(nvg, self.hits.collect.x, by, bw3, bhBtn, C.wood3, C.cream, "收下", true)
+                DrawSmoothBtn(nvg, self.hits.cabinet.x, by, bw3, bhBtn, C.greenDk, C.goldHi, "放进展柜", true)
+                DrawSmoothBtn(nvg, self.hits.again.x, by, bw3, bhBtn, C.amberDk, C.goldHi, self.againStr, canAgain)
+            else
+                local bw2 = (rowW - 10 * scX) / 2
+                local x1 = l.x + 18 * scX
+                self.hits.collect.x, self.hits.collect.y, self.hits.collect.w, self.hits.collect.h = x1, by, bw2, bhBtn
+                self.hits.again.x, self.hits.again.y, self.hits.again.w, self.hits.again.h = x1 + bw2 + 10 * scX, by, bw2, bhBtn
+                self.hits.cabinet.w = 0
+                DrawSmoothBtn(nvg, self.hits.collect.x, by, bw2, bhBtn, C.wood3, C.cream, "收下", true)
+                DrawSmoothBtn(nvg, self.hits.again.x, by, bw2, bhBtn, C.amberDk, C.goldHi, self.againStr, canAgain)
+            end
         end
     end
 
-    -- 粒子
-    for _, p in ipairs(self.parts) do
+    -- 粒子层
+    for i = 1, MAX_P do
+        local p = self.parts[i]
         if p.alive then
-            local a = min(1, p.life / p.max * 1.5)
-            local al = floor(255 * a)
-            if p.kind == K_CONF or p.kind == K_GOLD then
-                local wv = (floor(p.rot) % 2 == 0) and 4 or 2
-                Pix.Rect(nvg, p.x - wv / 2, p.y - 2, wv, 4, p.col, al)
-            elseif p.kind == K_SPARK then
-                Pix.Rect(nvg, p.x - 1, p.y - 3, 2, 6, p.col, al)
-                Pix.Rect(nvg, p.x - 3, p.y - 1, 6, 2, p.col, al)
-            elseif p.kind == K_PUFF then
-                local s = floor(6 + 10 * (1 - a))
-                Pix.Rect(nvg, p.x - s / 2, p.y - s / 2, s, s, p.col, floor(180 * a))
-            end
+            local a = floor(240 * min(1, p.life / p.max))
+            Pix.RectF(nvg, l.x + p.x * scX, l.y + p.y * scY, p.sz * k, p.sz * k, p.col, a)
         end
     end
 
-    -- 白闪
-    if self.flash > 0 then
-        Pix.Rect(nvg, l.x, l.y, l.w, l.h, C.white, floor(255 * min(1, self.flash)))
+    if self.flashA > 1 then
+        Pix.RectF(nvg, l.x, l.y, l.w, l.h, self.flashCol, floor(self.flashA))
     end
 end
 

@@ -1,8 +1,6 @@
 -- ============================================================================
 -- recorder.lua  把 NanoVG 绘制指令录成文本（tests/preview.lua 与 art/export_guides.lua 共用）
---   用法：local Rec = dofile("tests/recorder.lua")  —— 必须在 tests/harness.lua 之后加载（包一层桩函数）
---         Rec.Begin() → 正常调用渲染 → Rec.Save(路径, 宽, 高)
---   输出格式由 art/render_preview.py 栅格化
+--   支持矩形/圆角/圆/椭圆/弧线/贝塞尔/多边形填充与描边、渐变、贴图、旋转缩放矩阵、双字体
 -- ============================================================================
 
 local Rec = {}
@@ -13,11 +11,17 @@ local function W(line) if rec then rec[#rec + 1] = line end end
 local wrap = {
     nvgBeginPath = function() W("B") end,
     nvgRect = function(_, x, y, w, h) W(string.format("R %g %g %g %g", x, y, w, h)) end,
+    nvgRoundedRect = function(_, x, y, w, h, r) W(string.format("RR %g %g %g %g %g", x, y, w, h, r)) end,
+    nvgCircle = function(_, x, y, r) W(string.format("C %g %g %g", x, y, r)) end,
+    nvgEllipse = function(_, cx, cy, rx, ry) W(string.format("EL %g %g %g %g", cx, cy, rx, ry)) end,
+    nvgArc = function(_, cx, cy, r, a0, a1, dir) W(string.format("ARC %g %g %g %g %g %d", cx, cy, r, a0, a1, dir or 2)) end,
     nvgMoveTo = function(_, x, y) W(string.format("M %g %g", x, y)) end,
     nvgLineTo = function(_, x, y) W(string.format("L %g %g", x, y)) end,
+    nvgBezierTo = function(_, c1x, c1y, c2x, c2y, x, y) W(string.format("BZ %g %g %g %g %g %g", c1x, c1y, c2x, c2y, x, y)) end,
     nvgClosePath = function() W("Z") end,
-    nvgCircle = function(_, x, y, r) W(string.format("C %g %g %g", x, y, r)) end,
     nvgFillColor = function(_, c) W("FC " .. C(c)) end,
+    nvgStrokeColor = function(_, c) W("SCOL " .. C(c)) end,
+    nvgStrokeWidth = function(_, w) W(string.format("SW %g", w)) end,
     nvgFillPaint = function(_, p)
         if p.kind == "R" then
             W(string.format("FPR %g %g %g %g %s %s", p[1], p[2], p[3], p[4], C(p[5]), C(p[6])))
@@ -32,14 +36,17 @@ local wrap = {
         end
     end,
     nvgFill = function() W("F") end,
+    nvgStroke = function() W("S") end,
     nvgGlobalCompositeOperation = function(_, op) W("OP " .. op) end,
     nvgGlobalAlpha = function(_, a) W(string.format("GA %g", a)) end,
     nvgSave = function() W("SV") end,
     nvgRestore = function() W("RS") end,
     nvgTranslate = function(_, x, y) W(string.format("TR %g %g", x, y)) end,
+    nvgRotate = function(_, ang) W(string.format("ROT %g", ang)) end,
     nvgScale = function(_, sx, sy) W(string.format("SC %g %g", sx, sy)) end,
     nvgScissor = function(_, x, y, w, h) W(string.format("SCI %g %g %g %g", x, y, w, h)) end,
     nvgResetScissor = function() W("RSCI") end,
+    nvgFontFace = function(_, f) W("FF " .. tostring(f)) end,
     nvgFontSize = function(_, s) W("FS " .. s) end,
     nvgTextAlign = function(_, a) W("TA " .. a) end,
     nvgText = function(_, x, y, s) W(string.format("T %g %g %s", x, y, s)) end,

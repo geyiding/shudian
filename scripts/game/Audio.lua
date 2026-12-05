@@ -18,6 +18,13 @@ local SFX_PATHS = {
     rare = "audio/sfx/sfx_rare.mp3",
     click = "audio/sfx/sfx_click.mp3",
     order = "audio/sfx/sfx_order.mp3",
+    tear = "audio/sfx/sfx_tear.mp3",
+    omen = "audio/sfx/sfx_omen.mp3",
+    showcase = "audio/sfx/sfx_showcase.mp3",
+    expand = "audio/sfx/sfx_expand.mp3",
+    card_flip = "audio/sfx/sfx_tear.mp3",
+    sign = "audio/sfx/sfx_page.mp3",
+    stock = "audio/sfx/sfx_page.mp3",
 }
 
 local BGM_GAIN = 0.50

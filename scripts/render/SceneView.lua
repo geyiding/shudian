@@ -1,15 +1,11 @@
 -- ============================================================================
--- SceneView.lua  书店场景（2D 俯视 3/4 视角，低颗粒度像素）
+-- SceneView.lua  V5 自由建造大书店渲染、3 层温馨光影与交互式装修画布
 --
--- 美术定调「暖灯旧书店」
---   * 1 世界像素 = Z 个基准像素（整数，通常 4），8 世界像素 = 1 格；场景 80×124 世界像素
---   * 后墙：墨绿条纹墙纸 + 木护墙板 + 三扇窗 + 挂钟 + 串灯；地面：交错木地板 + 阅读区红地毯
---   * 时间光照：上午窗光斜照 → 傍晚暖橙 + 台灯/串灯亮起 → 打烊蓝夜
---   * 生活感：走路两帧 + 起伏 + 脚下扬尘；门铃摇摆；气泡带耐心条；开心冒爱心、生气冒火
---   * 果汁机：投料 → 刀片旋转 + 罐子震动 + 果块翻滚 → 液面上升 → 出汁滴落 → 叮！溅出果汁色火花
--- 绘制顺序：背景 → 后墙 → 地面/窗光 → 前墙/门 → 家具+人物(按脚底 y 排序) → 时间色调 → 灯光(叠加)
---           → 气泡 / 提示箭头 / 粒子 / 飘字
--- 约定：粒子、排序表都是固定对象池；每帧不建表、不拼字符串
+-- 特性：
+--   * 32-bit 高精像素原画（density=4，柔和暗棕轮廓线 + 温润低对比橡木地板 + 复古地毯）
+--   * 三层光影：建筑接触阴影 + 拱窗斜射金色晨昏日光（nvgLinearGradient）+ 落地灯/台灯/街灯暖光晕
+--   * 自由建造画布：毛坯地板网格 + 门口禁挡框 + 选中金框 + 绿/红防堵实时虚影与拖拽
+--   * 严格零堆分配：家具排序池、角色池、粒子、字串全预建，不触发 Widget SetX 属性路由
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
@@ -20,26 +16,52 @@ local World = require("game/World")
 local Pix = require("render/Pix")
 local Sprites = require("render/Sprites")
 local Art = require("render/Art")
+local Camera = require("render/Camera")
+local Theme = require("ui/Theme")
+local Hud = require("ui/Hud")
 
-local floor, sin, cos, random, max, min = math.floor, math.sin, math.cos, math.random, math.max, math.min
+local floor, sin, cos, random, max, min, abs = math.floor, math.sin, math.cos, math.random, math.max, math.min, math.abs
 local C = Pix.C
+local TC = Theme.C
 
-local MAP_W, MAP_TOP, MAP_BOTTOM = 80, -12, 112     -- 世界像素范围（后墙向上延伸 12）
-local MAX_PARTS = 220
+local MAP_W = Map.COLS * 8
+local MAP_H = Map.ROWS * 8
+local MAP_TOP = -16
+local MAP_BOTTOM = MAP_H
+local MAX_PARTS = 240
 
 local SceneView = UI.Widget:Extend("SceneView")
 
 -- 当前帧绘制上下文
-local nv, OX, OY, Z = nil, 0, 0, 4
+local nv, OX, OY, Z = nil, 0, 0, 2.5
 local function W(x, y, w, h, c, a)
     Pix.Rect(nv, OX + x * Z, OY + y * Z, w * Z, h * Z, c, a)
 end
 local function Hp(x, y, w, h, c, a)
-    local hs = Z / 2
+    local hs = Z * 0.5
     Pix.Rect(nv, OX + x * hs, OY + y * hs, w * hs, h * hs, c, a)
 end
 local function T(name, wx, wy, flipX, alpha)
-    return Art.DrawScaled(nv, name, OX + wx * Z, OY + wy * Z, Z / 2, alpha, flipX)
+    local e = Art.Meta(name)
+    local d = (e and e.density) or 2
+    return Art.DrawScaled(nv, name, OX + wx * Z, OY + wy * Z, Z / d, alpha, flipX)
+end
+local function Tile(name, x, y, w, h)
+    local e = Art.Meta(name)
+    local d = (e and e.density) or 2
+    return Art.Tile(nv, name, x, y, w, h, Z / d, OX, OY)
+end
+local function DrawSpriteBox(name, wx, wy, ww, wh, flipX, alpha)
+    return Art.Draw(nv, name, OX + wx * Z, OY + wy * Z, ww * Z, wh * Z, alpha, flipX)
+end
+
+-- 柔和暗棕接触阴影（椭圆贴地）
+local SHADOW_COL = { 34, 18, 10 }
+local function ContactShadow(wx, wy, ww, wh, alpha)
+    nvgBeginPath(nv)
+    nvgEllipse(nv, OX + (wx + ww * 0.5) * Z, OY + (wy + wh * 0.5) * Z, ww * 0.48 * Z, max(1.5, wh * 0.42) * Z)
+    nvgFillColor(nv, Pix.rgba(SHADOW_COL, alpha or 68))
+    nvgFill(nv)
 end
 
 local BUBBLE_ICON = {
@@ -50,53 +72,176 @@ local BUBBLE_ICON = {
     heart = "heart",
 }
 
--- 果汁机玻璃罐局部坐标（罐子会震动，单独一个原点）
 local JX, JY = 0, 0
 local function Jhl(rx, ry, rw, rh, c, a)
-    local hs = Z / 2
+    local hs = Z * 0.5
     Pix.Rect(nv, JX + rx * hs, JY + ry * hs, rw * hs, rh * hs, c, a)
 end
 
--- 灯光强度（DrawLighting 里设置）
 local lampAlpha = 0
-local function Lamp(wx, wy, r)
-    Pix.Glow(nv, OX + wx * Z, OY + wy * Z, r * Z, Pix.C.lamp, lampAlpha)
+local function Lamp(wx, wy, r, col)
+    Pix.Glow(nv, OX + wx * Z, OY + wy * Z, r * Z, col or C.lamp, lampAlpha)
 end
 
-local STAFF_SPOTS = { Map.counter.staff, Map.bar.staff }
+-- 配色常量（温润低饱和）
+local WALLPAPER = { 242, 229, 202 }
+local WALLPAPER_HI = { 248, 239, 218 }
+local WAINSCOT_COL = { 172, 124, 78 }
+local WAINSCOT_DK = { 126, 84, 50 }
+local FLOOR_WOOD_A = { 206, 158, 104 }
+local FLOOR_WOOD_B = { 196, 148, 96 }
+local FLOOR_WOOD_LN = { 166, 118, 72 }
+local STREET_A = { 188, 174, 156 }
+local STREET_B = { 166, 152, 134 }
+local CURB_COL = { 222, 210, 190 }
+local BRICK_WARM = { 134, 86, 62 }
+local BRICK_LINE = { 92, 58, 42 }
+local SIDEWALL_OUT = { 76, 46, 30 }
+local SIDEWALL_IN = { 132, 86, 54 }
+local SIDEWALL_HI = { 178, 128, 84 }
 
--- 墙纸 / 时间色
-local WALLPAPER, WALLPAPER_HI = { 58, 92, 80 }, { 68, 106, 92 }
 local SKY = {
-    morning = { 196, 232, 246 },
-    noon = { 150, 206, 236 },
-    evening = { 255, 170, 110 },
-    night = { 40, 48, 96 },
+    morning = { 232, 240, 218 },
+    noon = { 255, 242, 198 },
+    evening = { 255, 184, 112 },
+    night = { 54, 68, 118 },
 }
-local SKY_HI = { 236, 248, 255 }
-local SHAFT_DAY, SHAFT_EVE = { 255, 244, 214 }, { 255, 170, 90 }
-local DUST = { 214, 186, 150 }
+local SKY_HI = { 255, 252, 236 }
+local SHAFT_MORNING = { 255, 246, 208 }
+local SHAFT_DAY = { 255, 238, 184 }
+local SHAFT_EVE = { 255, 174, 92 }
+local SHAFT_NIGHT = { 126, 156, 224 }
+local DUST = { 228, 202, 166 }
 local STEAM = { 236, 120, 100 }
 local PUFF = { 200, 196, 190 }
 local PINK = { 255, 150, 170 }
-local LOCK_BODY, LOCK_DARK, LOCK_WEB = { 82, 66, 58 }, { 56, 46, 42 }, { 200, 200, 200 }
+local LOCK_ZONE_OV = { 46, 34, 28 }
 local LEAF_HI = { 160, 220, 130 }
 local BUBBLE_ANGRY = { 255, 200, 190 }
 local SIGN_OPT = { frame = C.wood1, fill = C.wood3, fillLo = C.wood2, border = 2 }
-local BULBS = { { 255, 214, 120 }, { 255, 246, 220 }, { 120, 220, 200 }, { 255, 150, 120 } }
+local BULBS = { { 255, 220, 132 }, { 255, 246, 220 }, { 255, 210, 152 }, { 255, 186, 126 } }
+local SOFA_BODY, SOFA_HI, SOFA_ARM = { 172, 68, 62 }, { 198, 92, 84 }, { 116, 68, 46 }
+local CAB_GLASS, CAB_TRIM = { 188, 228, 244 }, { 232, 186, 86 }
+local OPT_SIGN_TXT = { bold = true, outline = TC.woodDk, outlineW = 1.5, alpha = 255 }
+local OPT_SIGN_SUB = { bold = true, alpha = 255 }
 
--- 粒子种类
+local GRID_LINE = { 255, 246, 220 }
+local BUILD_SEL = { 255, 214, 72 }
+local BUILD_OK = { 82, 196, 110 }
+local BUILD_BAD = { 222, 76, 72 }
+local DOOR_MAT_FRAME = { 255, 216, 120 }
+
+-- 优雅丝绒围栏位置（代替工地路障）
+local ZONE_ROPES = {
+    reading  = { { 11, 14 }, { 11, 19 } },
+    gallery  = { { 2, 11 }, { 6, 11 } },
+    corridor = { { 11, 11 }, { 15, 11 } },
+}
+local EXPAND_ZONES = { "reading", "gallery", "corridor" }
+local ZONE_SIGN_TXT = {}
+for _, z in ipairs(Config.ZONES) do
+    if z.id ~= "front" then
+        ZONE_SIGN_TXT[z.id] = "扩建场地 ¥" .. z.cost
+    end
+end
+
+local CHAR_SPRITES = {
+    student = "char_student",
+    worker = "char_worker",
+    bookworm = "char_worker",
+    collector = "char_collector",
+}
+local PED_SPRITES = { "char_student", "char_worker", "char_collector" }
+
 local P_DUST, P_COIN, P_SPARK, P_HEART, P_STEAM, P_DROP, P_PUFF = 1, 2, 3, 4, 5, 6, 7
+
+-- ---------------------------------------------------------------------------
+-- 生命周期与建造输入
+-- ---------------------------------------------------------------------------
+local function HitBuildGhost(b, x, y)
+    if not b.active or not b.placingType then return false end
+    local w, h = Map.ItemFootprint(b.placingType, b.placingRot or 0)
+    local wx, wy = Camera.ToWorld(x, y)
+    local tc, tr = wx / 8, wy / 8
+    return tc >= b.ghostC - 0.6 and tc <= b.ghostC + w + 0.6
+       and tr >= b.ghostR - 1.2 and tr <= b.ghostR + h + 0.6
+end
 
 function SceneView:Init(props)
     props = props or {}
-    props.onClick = function(widget, event) widget:HandleTap(event.x, event.y) end
+    props.onPointerDown = function(event, widget)
+        if Hud.IsBlocking() then return end
+        local b = widget.build_
+        if b.active and b.placingType and HitBuildGhost(b, event.x, event.y) then
+            b.dragGhost = true
+            local wx, wy = Camera.ToWorld(event.x, event.y)
+            b.lastDragC = floor(wx / 8)
+            b.lastDragR = floor(wy / 8)
+            return
+        end
+        Camera.OnPointerDown(event.pointerId or 1, event.x, event.y)
+    end
+    props.onPointerMove = function(event, widget)
+        if Hud.IsBlocking() then return end
+        local b = widget.build_
+        if b.active and b.dragGhost then
+            local wx, wy = Camera.ToWorld(event.x, event.y)
+            local c = max(0, min(Map.COLS - 1, floor(wx / 8)))
+            local r = max(2, min(23, floor(wy / 8)))
+            if c ~= b.lastDragC or r ~= b.lastDragR then
+                b.lastDragC, b.lastDragR = c, r
+                if widget.onBuildDragTile then widget.onBuildDragTile(c, r) end
+            end
+            return
+        end
+        Camera.OnPointerMove(event.pointerId or 1, event.x, event.y)
+    end
+    props.onPointerUp = function(event, widget)
+        local b = widget.build_
+        if b.dragGhost then
+            b.dragGhost = false
+            return
+        end
+        if Hud.IsBlocking() then return end
+        local res = Camera.OnPointerUp(event.pointerId or 1, event.x, event.y)
+        if res == "tap" then widget:HandleTap(event.x, event.y) end
+    end
+    props.onPointerCancel = function(event, widget)
+        widget.build_.dragGhost = false
+        Camera.OnPointerCancel(event.pointerId or 1)
+    end
     UI.Widget.Init(self, props)
+
+    Camera.Init(MAP_W, MAP_H, 52, 152, MAP_TOP, 4.0)
     self.t = 0
-    self.ox, self.oy, self.z = 0, 0, 4
+    self.ox, self.oy, self.z = 0, 0, 4.0
     self.bellT = 99
     self.dustT = 0
     self.dropT = 0
+
+    self.zoneAnim = { id = nil, t = 0, dur = 1.2 }
+    self.collectorFx = { active = false, x = 0, y = 0, t = 0, dur = 1.6 }
+    self.zoneSignHits = {
+        { id = "reading", active = false, x = 0, y = 0, w = 0, h = 0 },
+        { id = "gallery", active = false, x = 0, y = 0, w = 0, h = 0 },
+        { id = "corridor", active = false, x = 0, y = 0, w = 0, h = 0 },
+    }
+    -- 注意：字段名带下划线 build_，绝不命名为 build 避免 Widget.__newindex 与 setter 冲突
+    self.build_ = {
+        active = false,
+        selectedUid = nil,
+        placingType = nil,
+        placingRot = 0,
+        ghostC = 4,
+        ghostR = 16,
+        ghostValid = false,
+        ghostReason = nil,
+        dragGhost = false,
+        lastDragC = -1,
+        lastDragR = -1,
+    }
+    self.onBuildTapTile = nil
+    self.onBuildDragTile = nil
 
     self.parts = {}
     for i = 1, MAX_PARTS do
@@ -104,29 +249,87 @@ function SceneView:Init(props)
     end
     self.partCursor = 1
 
-    -- 排序表：家具条目固定，人物条目按需从池里取
     self.furn = {}
-    local function addF(kind, idx, y, ord)
-        self.furn[#self.furn + 1] = { kind = kind, idx = idx, y = y, ord = ord }
-    end
-    for i, s in ipairs(Map.shelves) do addF("shelf", i, (s.r + 1) * 8, i) end
-    addF("counter", 1, (Map.counter.r + 1) * 8, 20)
-    addF("bar", 1, (Map.bar.r + 1) * 8, 21)
-    for i, s in ipairs(Map.seats) do addF("chair", i, (s.chair[2] + 1) * 8 - 0.5, 30 + i) end
-    addF("table", 1, (Map.seats[1].table[2] + 1) * 8, 40)
-    addF("table", 3, (Map.seats[3].table[2] + 1) * 8, 41)
-    for i, p in ipairs(Map.plants) do addF("plant", i, (p[2] + 1) * 8, 50 + i) end
+    self.furnPool = {}
+    self.furnN = 0
+    self.furnVer = -1
     self.actorEntries = {}
     self.dl = {}
     self.sortFn = function(a, b)
         if a.y ~= b.y then return a.y < b.y end
         return a.ord < b.ord
     end
-    self.clerkActor = { x = Map.counter.staff[1] - 0.5, y = Map.counter.staff[2] + 0.5, dir = "down", moving = false, anim = 0 }
-    print("[SceneView] 初始化完成，家具 " .. #self.furn .. " 件")
+    self:SyncFurnPool()
 end
 
--- ---------------------------------------------------------------- 粒子
+function SceneView:ApplyBuildState(st)
+    local b = self.build_
+    if not st then
+        b.active = false
+        b.selectedUid = nil
+        b.placingType = nil
+        b.dragGhost = false
+        return
+    end
+    b.active = st.active == true
+    b.selectedUid = st.selectedUid
+    b.placingType = st.placingType
+    b.placingRot = st.placingRot or 0
+    b.ghostC = st.ghostC or 4
+    b.ghostR = st.ghostR or 16
+    b.ghostValid = st.ghostValid == true
+    b.ghostReason = st.ghostReason
+    if not b.active then b.dragGhost = false end
+end
+
+function SceneView:SyncFurnPool()
+    self.furnVer = State.version
+    local n = 0
+    local function push(kind, idx, c, r, w, h, y, ord, zone, itemRef)
+        n = n + 1
+        local e = self.furnPool[n]
+        if not e then
+            e = {}
+            self.furnPool[n] = e
+        end
+        e.kind = kind
+        e.idx = idx
+        e.c = c
+        e.r = r
+        e.w = w
+        e.h = h
+        e.y = y
+        e.ord = ord
+        e.zone = zone
+        e.ref = itemRef
+        self.furn[n] = e
+    end
+
+    for i, it in ipairs(Map.layoutItems or {}) do
+        if it.layer ~= "rug" then
+            local bottomY = (it.r + it.h) * 8
+            push("layout", it.uid, it.c, it.r, it.w, it.h, bottomY, i, it.zone, it)
+        end
+    end
+    for i, sl in ipairs(Map.streetLamps) do
+        push("streetLamp", i, sl[1], sl[2], 1, 1, (sl[2] + 1) * 8, 900 + i, "street", sl)
+    end
+    for i, tr in ipairs(Map.trees) do
+        push("tree", i, tr[1], tr[2], 2, 1, (tr[2] + 1) * 8, 950 + i, "street", tr)
+    end
+
+    for k = n + 1, #self.furn do self.furn[k] = nil end
+    self.furnN = n
+end
+
+function SceneView:OnWheel(dx, dy)
+    if Hud.IsBlocking() then return end
+    Camera.OnWheel(dy)
+end
+
+-- ---------------------------------------------------------------------------
+-- 粒子 / 特效 / 扩建演出
+-- ---------------------------------------------------------------------------
 function SceneView:Emit(kind, x, y, vx, vy, life, col)
     local p = self.parts[self.partCursor]
     self.partCursor = self.partCursor % MAX_PARTS + 1
@@ -142,16 +345,51 @@ function SceneView:Burst(kind, x, y, n, speed, life, col)
     end
 end
 
--- 世界事件 → 特效
+function SceneView:PlayZoneUnlock(zoneId)
+    local anim = self.zoneAnim
+    anim.id = zoneId
+    anim.t = 0
+    anim.dur = 1.2
+    local cx, cy = Map.ZoneCenter(zoneId)
+    Camera.FocusTo(cx, cy, 0.5)
+    local ropes = ZONE_ROPES[zoneId]
+    if ropes then
+        for _, rp in ipairs(ropes) do
+            self:Burst(P_DUST, rp[1] * 8 + 4, rp[2] * 8 + 4, 8, 22, 0.65, DUST)
+            self:Burst(P_SPARK, rp[1] * 8 + 4, rp[2] * 8 + 2, 6, 24, 0.55, C.goldHi)
+        end
+    end
+    self:Burst(P_SPARK, cx, cy, 12, 34, 0.8, C.gold)
+end
+
 function SceneView:HandleEvent(e)
     local wx, wy = e.x * 8, e.y * 8
     if e.kind == "enter" then
         self.bellT = 0
-        self:Burst(P_SPARK, 40, 104, 4, 20, 0.5, C.gold)
+        self:Burst(P_SPARK, 72, 192, 4, 20, 0.5, C.gold)
     elseif e.kind == "coin" then
         for _ = 1, e.n do
             self:Emit(P_COIN, wx + random(-2, 2), wy - 2, (random() - 0.5) * 40, -45 - random() * 25, 0.9, C.gold)
         end
+    elseif e.kind == "tip_claim" then
+        for _ = 1, 4 do
+            self:Emit(P_COIN, wx + random(-2, 2), wy - 2, (random() - 0.5) * 32, -38 - random() * 20, 0.8, C.goldHi)
+        end
+        local sx, sy = Camera.ToScreen(wx, wy - 6)
+        Hud.FlyCoin(sx - 6, sy)
+        Hud.FlyCoin(sx, sy - 4)
+        Hud.FlyCoin(sx + 6, sy)
+    elseif e.kind == "collector_buy" then
+        self.collectorFx.active = true
+        self.collectorFx.x = wx
+        self.collectorFx.y = wy
+        self.collectorFx.t = 0
+        self.collectorFx.dur = 1.6
+        Camera.FocusTo(wx, wy, 0.5)
+        for _ = 1, 16 do
+            self:Emit(P_COIN, wx + random(-3, 3), wy - 4, (random() - 0.5) * 56, -55 - random() * 35, 1.15, C.gold)
+        end
+        self:Burst(P_SPARK, wx, wy - 8, 12, 36, 0.85, C.goldHi)
     elseif e.kind == "heart" then
         self:Emit(P_HEART, wx, wy - 14, 0, -12, 1.2, C.red)
         self:Burst(P_SPARK, wx, wy - 12, 3, 14, 0.6, PINK)
@@ -176,20 +414,32 @@ end
 function SceneView:Tick(dt)
     self.t = self.t + dt
     self.bellT = self.bellT + dt
+    Camera.Tick(dt)
+
+    if self.zoneAnim.id then
+        self.zoneAnim.t = self.zoneAnim.t + dt
+        if self.zoneAnim.t >= self.zoneAnim.dur then self.zoneAnim.id = nil end
+    end
+    if self.collectorFx.active then
+        self.collectorFx.t = self.collectorFx.t + dt
+        if self.collectorFx.t >= self.collectorFx.dur then self.collectorFx.active = false end
+    end
+
     local e = World.PollEvent()
     while e do
         self:HandleEvent(e)
         e = World.PollEvent()
     end
-    if World.paused then return end
+    if World.paused or World.buildMode then return end
 
-    -- 脚下扬尘
     self.dustT = self.dustT - dt
     if self.dustT <= 0 then
         self.dustT = 0.22
-        local p = World.player
-        if p and p.moving then
-            self:Emit(P_DUST, p.x * 8 + random(-2, 2), p.y * 8 + 3, (random() - 0.5) * 6, -4, 0.45, DUST)
+        for si = 1, 3 do
+            local staff = (si == 1 and World.player) or (si == 2 and World.cashier) or World.barista
+            if staff and staff.active ~= false and staff.moving then
+                self:Emit(P_DUST, staff.x * 8 + random(-2, 2), staff.y * 8 + 3, (random() - 0.5) * 6, -4, 0.45, DUST)
+            end
         end
         for _, cust in ipairs(World.customers) do
             if cust.moving and random() < 0.5 then
@@ -198,14 +448,12 @@ function SceneView:Tick(dt)
         end
     end
 
-    -- 果汁机滴落
-    if World.brewDrink then
+    if World.brewDrink and Map.bar then
         local prog = World.brewT / max(0.01, World.brewNeed)
         self.dropT = self.dropT - dt
         if prog > 0.4 and self.dropT <= 0 then
             self.dropT = 0.09
             local dk = Config.DRINKS[World.brewDrink]
-            -- 出汁嘴（吧台左缘 +12.5）滴进杯口
             self:Emit(P_DROP, Map.bar.c * 8 + 12.5, Map.bar.r * 8 - 6.5, 0, 10, 0.22, dk.color)
         end
     end
@@ -229,124 +477,182 @@ function SceneView:Tick(dt)
     end
 end
 
--- ---------------------------------------------------------------- 点击
+-- ---------------------------------------------------------------------------
+-- 点击（装修模式优先路由给建造处理器，普通模式点扩建牌 / 小费 / 书架）
+-- ---------------------------------------------------------------------------
 function SceneView:HandleTap(x, y)
+    if Hud.IsBlocking() then return end
+    if self.build_.active then
+        if not self.build_.placingType then
+            for i = 1, 3 do
+                local h = self.zoneSignHits[i]
+                if h.active and x >= h.x and x <= h.x + h.w and y >= h.y and y <= h.y + h.h then
+                    if World.cb.onUnlockZone then World.cb.onUnlockZone(h.id) end
+                    return
+                end
+            end
+        end
+        local wx, wy = Camera.ToWorld(x, y)
+        local c = max(0, min(Map.COLS - 1, floor(wx / 8)))
+        local r = max(2, min(23, floor(wy / 8)))
+        if self.onBuildTapTile then self.onBuildTapTile(c, r) end
+        return
+    end
     if World.paused then return end
-    local z = self.z
-    local wx = (x - self.ox) / z
-    local wy = (y - self.oy) / z
+    for i = 1, 3 do
+        local h = self.zoneSignHits[i]
+        if h.active and x >= h.x and x <= h.x + h.w and y >= h.y and y <= h.y + h.h then
+            if World.cb.onUnlockZone then World.cb.onUnlockZone(h.id) end
+            return
+        end
+    end
+    local wx, wy = Camera.ToWorld(x, y)
+    if World.TapTip and World.TapTip(wx, wy) then return end
     local c, r = floor(wx / 8), floor(wy / 8)
     local fy = wy / 8 - r
-    -- 书架向上伸出 5 像素：点在书架上方格子的下半部也算点书架
     local kBelow = Map.Kind(c, r + 1)
-    if kBelow == "shelf" and fy > 0.35 then r = r + 1 end
+    if (kBelow == "shelf" or kBelow == "cabinet") and fy > 0.35 then r = r + 1 end
     if r < 0 then r = 0 end
     World.Tap(c, r)
 end
 
--- ---------------------------------------------------------------- 时间
+-- ---------------------------------------------------------------------------
+-- 时间色调
+-- ---------------------------------------------------------------------------
 local function DayFrac()
     return min(1, State.data.dayTime / Config.DAY_LENGTH)
 end
 
 local function SkyColor(f)
-    if World.phase ~= "open" then return SKY.night end
+    if World.phase == "night" or World.phase == "closing" then return SKY.night end
     if f < 0.2 then return SKY.morning end
     if f < 0.7 then return SKY.noon end
     return SKY.evening
 end
 
--- ---------------------------------------------------------------- 背景 / 墙 / 地面
+-- ---------------------------------------------------------------------------
+-- 建筑背景 / 侧墙 / 后墙 / 地板 / 地毯 / 日光 / 前墙
+-- ---------------------------------------------------------------------------
 function SceneView:DrawBackdrop(l)
-    if not Art.Tile(nv, "scene_brick", l.x, l.y, l.w, l.h, Z / 2, OX, OY) then
-        Pix.Rect(nv, l.x, l.y, l.w, l.h, C.wood0)
-        -- 店外深色砖缝
-        local step = 6 * Z
+    if not Tile("scene_brick", l.x, l.y, l.w, l.h) then
+        Pix.Rect(nv, l.x, l.y, l.w, l.h, BRICK_WARM)
+        local bw, bh = 8 * Z, 4 * Z
         nvgBeginPath(nv)
-        local yy = l.y
-        local row = 0
-        while yy < l.y + l.h do
-            nvgRect(nv, l.x, floor(yy), l.w, 1)
-            local off = (row % 2) * step // 2
-            local xx = l.x + off
-            while xx < l.x + l.w do
-                nvgRect(nv, floor(xx), floor(yy), 1, step // 2)
-                xx = xx + step
+        local row = floor((l.y - OY) / bh) - 1
+        local yEnd = min(l.y + l.h, OY + 200 * Z)
+        local yy = OY + row * bh
+        while yy < yEnd do
+            if yy + bh >= l.y then
+                nvgRect(nv, l.x, floor(yy), l.w, 1)
+                local off = (row % 2) * (bw * 0.5)
+                local xx = OX + floor((l.x - OX - off) / bw) * bw + off
+                while xx < l.x + l.w do
+                    if xx >= l.x then nvgRect(nv, floor(xx), floor(yy), 1, bh) end
+                    xx = xx + bw
+                end
             end
-            yy = yy + step // 2
+            yy = yy + bh
             row = row + 1
         end
-        nvgFillColor(nv, Pix.rgba(C.ink, 90))
+        nvgFillColor(nv, Pix.rgba(BRICK_LINE, 95))
         nvgFill(nv)
     end
-    -- 招牌（有空间才画）
-    local signY = OY + MAP_TOP * Z - 34
-    if signY > l.y + 2 then
-        local cx = OX + MAP_W * Z // 2
-        local sx, sy = cx - 22 * Z / 2, signY - 6
-        if Art.DrawScaled(nv, "sign_board", sx, sy, Z / 2) then
-            local sm = Art.Meta("sign_board")
-            local tc = sm and sm.textCenter
-            local tx = tc and (sx + tc[1] * Z / 2) or cx
-            local ty = tc and (sy + tc[2] * Z / 2 - 6) or (signY + 7)
-            Pix.Text(nv, tx, ty, "拾页书店", 12, C.cream, "center")
+
+    -- 街道铺到底部
+    local streetY = OY + 200 * Z
+    if streetY < l.y + l.h then
+        local sy = max(l.y, streetY)
+        local sh = (l.y + l.h) - sy
+        if not Tile("tile_street", l.x, sy, l.w, sh) then
+            Pix.Rect(nv, l.x, sy, l.w, sh, STREET_A)
+            Pix.Rect(nv, l.x, streetY, l.w, max(2, Z), CURB_COL)
+            Pix.Rect(nv, l.x, streetY + max(2, Z), l.w, max(1, floor(Z * 0.5)), C.wood0, 80)
         else
-            Pix.Rect(nv, cx - 30, signY - 6, 2, 8, C.ink)
-            Pix.Rect(nv, cx + 28, signY - 6, 2, 8, C.ink)
-            Pix.Panel(nv, cx - 44, signY, 88, 26, SIGN_OPT)
-            Pix.Text(nv, cx, signY + 7, "拾页书店", 12, C.cream, "center")
+            Pix.Rect(nv, l.x, streetY, l.w, max(2, Z), CURB_COL, 185)
         end
     end
 end
 
-function SceneView:DrawWall(f, bgArt)
+function SceneView:DrawSideWalls()
+    local y0, h0 = MAP_TOP, 200 - MAP_TOP
+    -- 左侧暖木厚墙框
+    W(-3, y0, 3, h0, SIDEWALL_OUT)
+    W(-2.3, y0 + 1, 2.0, h0 - 2, SIDEWALL_IN)
+    W(-0.6, y0 + 1, 0.6, h0 - 2, SIDEWALL_HI, 160)
+    -- 右侧暖木厚墙框
+    W(MAP_W, y0, 3, h0, SIDEWALL_OUT)
+    W(MAP_W + 0.3, y0 + 1, 2.0, h0 - 2, SIDEWALL_IN)
+    W(MAP_W, y0 + 1, 0.6, h0 - 2, SIDEWALL_HI, 160)
+    -- 顶檐封口梁
+    W(-3, MAP_TOP - 2, MAP_W + 6, 2, SIDEWALL_OUT)
+    W(-2.3, MAP_TOP - 1.5, MAP_W + 4.6, 1, SIDEWALL_HI, 150)
+end
+
+function SceneView:DrawWall(f)
     local decor = State.ActiveDecor()
-    if not bgArt then
-        -- 墙纸（按装修主题切换色调）
-        W(0, MAP_TOP, MAP_W, 20, decor.wall or WALLPAPER)
-        for x = 1, MAP_W - 1, 4 do W(x, MAP_TOP, 1, 14, decor.wallHi or WALLPAPER_HI) end
-        -- 护墙板
-        W(0, 2, MAP_W, 6, C.wood2)
-        W(0, 2, MAP_W, 1, C.wood3)
-        for x = 0, MAP_W - 1, 10 do W(x, 3, 1, 5, C.wood1) end
-        W(0, 7, MAP_W, 1, C.wood0)
+    local wx0, wy0 = OX, OY + MAP_TOP * Z
+    local ww = MAP_W * Z
+
+    -- 上半奶油灰泥墙 (-16..6) + 下半橡木护墙板 (6..16)
+    local usedPlaster = Tile("tile_wall_plaster", wx0, wy0, ww, 22 * Z)
+    if not usedPlaster then
+        W(0, MAP_TOP, MAP_W, 22, decor.wall or WALLPAPER)
+        nvgBeginPath(nv)
+        for x = 2, MAP_W - 2, 8 do
+            nvgRect(nv, OX + x * Z, wy0, Z * 0.5, 22 * Z)
+        end
+        nvgFillColor(nv, Pix.rgba(decor.wallHi or WALLPAPER_HI, 160))
+        nvgFill(nv)
     end
-    -- 窗户
+    local usedWainscot = Tile("tile_wall_wainscot", wx0, OY + 6 * Z, ww, 10 * Z)
+    if not usedWainscot then
+        W(0, 6, MAP_W, 10, decor.wainscot or WAINSCOT_COL)
+        W(0, 6, MAP_W, 0.8, C.cream, 130)
+        W(0, 15, MAP_W, 1, WAINSCOT_DK)
+    else
+        W(0, 6, MAP_W, 0.7, C.wood4, 150)
+        W(0, 15.2, MAP_W, 0.8, SIDEWALL_OUT, 180)
+    end
+    if decor.wash and decor.washA > 0 and (usedPlaster or usedWainscot) then
+        W(0, MAP_TOP, MAP_W, 32, decor.wash, decor.washA)
+    end
+
+    -- 3 扇大拱窗 (96×72 @4 = 24×18 世界像素)
     local sky = SkyColor(f)
-    local wm = Art.Meta("window")
+    local wm = Art.Meta("window_big")
     local wg = wm and wm.glass
     for _, col in ipairs(Map.windows) do
         local x0 = col * 8
-        if T("window", x0, -9) then
-            local gx = wg and (x0 + wg[1] / 2) or (x0 + 2)
-            local gy = wg and (-9 + wg[2] / 2) or -7
-            local gw = wg and (wg[3] / 2) or 4
-            local gh = wg and (wg[4] / 2) or 10
-            W(gx, gy, gw, gh, sky)
-            W(gx, gy, gw, 1, SKY_HI, 120)
-            W(gx + floor(gw / 2), gy, 1, gh, C.cream)
-            W(gx, gy + floor(gh * 0.4), gw, 1, C.cream)
-            W(gx, gy + 1, 1, 2, C.white, 140)
+        if T("window_big", x0, -10) then
+            if World.phase == "night" or World.phase == "closing" or f > 0.7 then
+                local gx = wg and (x0 + wg[1] / 4 + 1) or (x0 + 3)
+                local gy = wg and (-10 + wg[2] / 4 + 2) or -6
+                local gw = wg and (wg[3] / 4 - 2) or 18
+                local gh = wg and (wg[4] / 4 - 2) or 11
+                W(gx, gy, gw, gh, sky, (World.phase == "night" or World.phase == "closing") and 140 or 85)
+            end
         else
-            W(x0, -9, 8, 14, C.ink)
-            W(x0 + 1, -8, 6, 12, C.cream)
-            W(x0 + 2, -7, 4, 10, sky)
-            W(x0 + 2, -7, 4, 1, SKY_HI, 120)
-            W(x0 + 4, -7, 1, 10, C.cream)
-            W(x0 + 2, -3, 4, 1, C.cream)
-            W(x0 + 2, -6, 1, 2, C.white, 140)
-            W(x0, 4, 8, 1, C.wood4)
+            W(x0, -10, 24, 18, C.ink)
+            W(x0 + 1, -9, 22, 16, C.cream)
+            W(x0 + 2, -8, 20, 14, sky)
+            W(x0 + 2, -8, 20, 2, SKY_HI, 120)
+            W(x0 + 11, -8, 2, 14, C.cream)
+            W(x0 + 2, -2, 20, 1, C.cream)
         end
     end
-    -- 挂钟（指针跟营业时间走，×2 半像素）
+
+    -- 2 幅墙面装饰油画 + 复古挂钟
+    T("wall_frame", 42, -9)
+    T("wall_frame", 88, -9)
+
     local cm = Art.Meta("clock")
-    local hasClock = T("clock", 30, -9)
+    local hasClock = T("clock", 78, -8)
     if not hasClock then
-        W(30, -9, 7, 7, C.ink)
-        W(31, -8, 5, 5, C.cream)
+        W(78, -8, 8, 8, C.ink)
+        W(79, -7, 6, 6, C.cream)
     end
-    local cx = (cm and cm.center) and (60 + cm.center[1]) or 67
-    local cy = (cm and cm.center) and (-18 + cm.center[2]) or -11
+    local cx = (cm and cm.center) and (156 + cm.center[1] * 0.5) or 166
+    local cy = (cm and cm.center) and (-16 + cm.center[2] * 0.5) or -8
     local hour, minute = World.Clock()
     local ha = (hour % 12) / 12 * math.pi * 2
     local ma = minute / 60 * math.pi * 2
@@ -355,129 +661,150 @@ function SceneView:DrawWall(f, bgArt)
     Hp(cx + floor(sin(ma) * 2.2 + 0.5), cy - floor(cos(ma) * 2.2 + 0.5), 1, 1, C.red)
     Hp(cx + floor(sin(ma) * 3.8 + 0.5), cy - floor(cos(ma) * 3.8 + 0.5), 1, 1, C.red)
     Hp(cx, cy, 1, 1, C.textDk)
-    -- 串灯电线 + 灯泡
-    for x = 0, MAP_W - 1, 2 do
-        local sag = floor(sin((x % 20) / 20 * math.pi) * 2)
-        W(x, MAP_TOP + 1 + sag, 2, 1, C.ink, 160)
-    end
-    local lit = World.phase ~= "open" or f > 0.6 or decor.id == "midnight"
-    local themeBulb = decor.bulb or BULBS[1]
-    for k = 0, 12 do
-        local x = 3 + k * 6
-        local sag = floor(sin((x % 20) / 20 * math.pi) * 2)
-        local col = (k % 2 == 0 and decor.id ~= "classic") and themeBulb or BULBS[k % 4 + 1]
-        local on = lit and ((floor(self.t * 2) + k) % 5 ~= 0)
-        W(x, MAP_TOP + 2 + sag, 1, 2, col, on and 255 or 110)
+end
+
+function SceneView:DrawRug(rug)
+    local x0, y0 = rug.c * 8, rug.r * 8
+    local ww, wh = rug.w * 8, rug.h * 8
+    local sprite = rug.type
+    if not DrawSpriteBox(sprite, x0, y0, ww, wh) then
+        W(x0, y0, ww, wh, C.rugEdge)
+        W(x0 + 1, y0 + 1, ww - 2, wh - 2, C.rug)
     end
 end
 
-function SceneView:DrawFloor(f, bgArt)
-    local decor = State.ActiveDecor()
-    if not bgArt then
-        -- 木地板：底色 + 交错板条 + 接缝（按装修主题切换色调）
-        W(0, 8, MAP_W, 96, decor.floorA or C.floorA)
+function SceneView:DrawSunShafts(f)
+    local isNight = (World.phase == "night" or World.phase == "closing")
+    local shaftCol = isNight and SHAFT_NIGHT or ((f > 0.7) and SHAFT_EVE or ((f < 0.25) and SHAFT_MORNING or SHAFT_DAY))
+    local alphaTop = isNight and 34 or ((f > 0.7) and 58 or 64)
+    local dx = -6 + 14 * f
+    local add = Pix.BeginAdditive(nv)
+    local cTop = Pix.rgba(shaftCol, add and alphaTop or floor(alphaTop * 0.65))
+    local cBot = Pix.rgba(shaftCol, 0)
+    for _, col in ipairs(Map.windows) do
+        local x0 = col * 8 + 2
+        local wxTop = OX + (x0 + 10) * Z
+        local wyTop = OY + 14 * Z
+        local wxBot = OX + (x0 + 10 + dx) * Z
+        local wyBot = OY + 72 * Z
+        local grad = nvgLinearGradient(nv, wxTop, wyTop, wxBot, wyBot, cTop, cBot)
         nvgBeginPath(nv)
-        for k = 0, 23 do
-            if k % 2 == 1 then nvgRect(nv, OX, OY + (8 + k * 4) * Z, MAP_W * Z, 4 * Z) end
-        end
-        nvgFillColor(nv, Pix.rgba(decor.floorB or C.floorB))
+        nvgMoveTo(nv, OX + x0 * Z, OY + 14 * Z)
+        nvgLineTo(nv, OX + (x0 + 20) * Z, OY + 14 * Z)
+        nvgLineTo(nv, OX + (x0 + 26 + dx) * Z, OY + 72 * Z)
+        nvgLineTo(nv, OX + (x0 - 6 + dx) * Z, OY + 72 * Z)
+        nvgClosePath(nv)
+        nvgFillPaint(nv, grad)
         nvgFill(nv)
-        nvgBeginPath(nv)
-        for k = 0, 23 do
-            local y = 8 + k * 4
-            nvgRect(nv, OX, OY + (y + 3) * Z, MAP_W * Z, Z)
-            local off = (k % 2) * 4 + ((k // 2) % 2) * 2
-            for x = off, MAP_W - 1, 8 do
-                nvgRect(nv, OX + x * Z, OY + y * Z, Z, 3 * Z)
-            end
-        end
-        nvgFillColor(nv, Pix.rgba(C.floorLn, 150))
-        nvgFill(nv)
-        -- 侧墙阴影
-        W(0, 8, 1, 96, C.wood0)
-        W(MAP_W - 1, 8, 1, 96, C.wood0)
-        W(0, 8, MAP_W, 1, C.ink, 70)
-
-        -- 阅读区地毯
-        local rx, ry, rw, rh = 43, 36, 34, 32
-        W(rx, ry, rw, rh, C.rugEdge)
-        W(rx + 1, ry + 1, rw - 2, rh - 2, decor.rug or C.rug)
-        for x = rx + 3, rx + rw - 4, 4 do W(x, ry + 2, 2, 1, C.rugHi) W(x, ry + rh - 3, 2, 1, C.rugHi) end
-        W(rx + 3, ry + 4, rw - 6, 1, C.rugEdge, 120)
-        W(rx + 3, ry + rh - 5, rw - 6, 1, C.rugEdge, 120)
-
-        -- 门口地垫
-        W(32, 104, 16, 8, decor.floorA or C.floorA)
-        W(33, 106, 14, 5, decor.rug or C.rug)
-        W(34, 107, 12, 3, C.rugHi)
-    elseif decor.wash and decor.washA > 0 then
-        -- 贴图底图下叠一层轻薄氛围色调，保持贴图细节同时体现装修变化
-        Pix.Rect(nv, OX, OY + MAP_TOP * Z, MAP_W * Z, (MAP_BOTTOM - MAP_TOP) * Z, decor.wash, decor.washA)
     end
+    Pix.EndAdditive(nv)
+end
 
-    -- 窗光：随时间从左往右扫过地板（叠加混合）
-    if World.phase == "open" then
-        local shaftCol = f > 0.7 and SHAFT_EVE or SHAFT_DAY
-        local a = f > 0.7 and 40 or 30
-        local dx = -10 + 20 * f
-        local add = Pix.BeginAdditive(nv)
-        for _, col in ipairs(Map.windows) do
-            local x0 = col * 8 + 2
+function SceneView:DrawFloor(f, l)
+    local decor = State.ActiveDecor()
+    local intY = 16
+    local intH = 192 - 16
+    local vx0 = max(0, floor((l.x - OX) / Z))
+    local vx1 = min(MAP_W, floor((l.x + l.w - OX) / Z) + 1)
+    local vy0 = max(intY, floor((l.y - OY) / Z))
+    local vy1 = min(192, floor((l.y + l.h - OY) / Z) + 1)
+
+    local usedWood = Tile("tile_floor_wood", OX, OY + intY * Z, MAP_W * Z, intH * Z)
+    if not usedWood then
+        W(0, intY, MAP_W, intH, decor.floorA or FLOOR_WOOD_A)
+        local rk0 = max(0, floor((vy0 - intY) / 4))
+        local rk1 = min(intH // 4 - 1, floor((vy1 - intY) / 4))
+        if rk1 >= rk0 and vx1 > vx0 then
             nvgBeginPath(nv)
-            nvgMoveTo(nv, OX + x0 * Z, OY + 8 * Z)
-            nvgLineTo(nv, OX + (x0 + 5) * Z, OY + 8 * Z)
-            nvgLineTo(nv, OX + (x0 + 5 + dx) * Z, OY + 34 * Z)
-            nvgLineTo(nv, OX + (x0 + dx) * Z, OY + 34 * Z)
-            nvgClosePath(nv)
-            nvgFillColor(nv, Pix.rgba(shaftCol, add and a or floor(a * 0.6)))
+            for k = rk0, rk1 do
+                if k % 2 == 1 then
+                    nvgRect(nv, OX + vx0 * Z, OY + (intY + k * 4) * Z, (vx1 - vx0) * Z, 4 * Z)
+                end
+            end
+            nvgFillColor(nv, Pix.rgba(decor.floorB or FLOOR_WOOD_B))
+            nvgFill(nv)
+            nvgBeginPath(nv)
+            for k = rk0, rk1 do
+                local y = intY + k * 4
+                nvgRect(nv, OX + vx0 * Z, OY + (y + 3) * Z, (vx1 - vx0) * Z, Z * 0.6)
+            end
+            nvgFillColor(nv, Pix.rgba(FLOOR_WOOD_LN, 110))
             nvgFill(nv)
         end
-        Pix.EndAdditive(nv)
     end
 
-    -- 站位标记（收银 / 吧台）：脉动金角
-    local pulse = floor(120 + 80 * sin(self.t * 4))
-    for _, st in ipairs(STAFF_SPOTS) do
-        local x0, y0 = st[1] * 8, st[2] * 8
-        W(x0, y0, 2, 1, C.gold, pulse)
-        W(x0, y0, 1, 2, C.gold, pulse)
-        W(x0 + 6, y0, 2, 1, C.gold, pulse)
-        W(x0 + 7, y0, 1, 2, C.gold, pulse)
-        W(x0, y0 + 7, 2, 1, C.gold, pulse)
-        W(x0, y0 + 6, 1, 2, C.gold, pulse)
-        W(x0 + 6, y0 + 7, 2, 1, C.gold, pulse)
-        W(x0 + 7, y0 + 6, 1, 2, C.gold, pulse)
+    if decor.wash and decor.washA > 0 and usedWood then
+        W(0, intY, MAP_W, intH, decor.wash, decor.washA)
+    end
+
+    -- 玩家自由铺设的地毯层（最先绘制在地板上，低于接触阴影和家具）
+    for _, rug in ipairs(Map.rugs or {}) do
+        if Camera.IsVisible(rug.c * 8, rug.r * 8, rug.w * 8, rug.h * 8, 16) then
+            self:DrawRug(rug)
+        end
+    end
+
+    -- 正门玄关迎宾地垫（室内 c=8..9, r=23）
+    if not DrawSpriteBox("rug_door", 64, 183, 16, 9) then
+        W(65, 185, 14, 6, decor.rug or C.rug)
+        W(67, 187, 10, 2, C.gold, 140)
+    end
+
+    -- 墙边环境光遮蔽（AO 软影）
+    W(0, intY, 1.5, intH, SHADOW_COL, 55)
+    W(MAP_W - 1.5, intY, 1.5, intH, SHADOW_COL, 55)
+    W(0, intY, MAP_W, 1.5, SHADOW_COL, 60)
+    W(0, 190.5, MAP_W, 1.5, SHADOW_COL, 50)
+
+    -- 拱窗金色斜射光柱（nvgLinearGradient）
+    self:DrawSunShafts(f)
+
+    -- 员工站位微弱提示角标
+    local pulse = floor(90 + 60 * sin(self.t * 4))
+    if Map.counter and Map.counter.staff then
+        local st = Map.counter.staff
+        W(st[1] * 8, st[2] * 8, 2, 0.8, C.gold, pulse)
+        W(st[1] * 8 + 6, st[2] * 8 + 7.2, 2, 0.8, C.gold, pulse)
+    end
+    if Map.bar and Map.bar.staff then
+        local st = Map.bar.staff
+        W(st[1] * 8, st[2] * 8, 2, 0.8, C.gold, pulse)
+        W(st[1] * 8 + 6, st[2] * 8 + 7.2, 2, 0.8, C.gold, pulse)
     end
 end
 
-function SceneView:DrawFrontWall(bgArt)
-    if not bgArt then
-        W(0, 104, 32, 8, C.wall)
-        W(48, 104, 32, 8, C.wall)
-        W(0, 104, 32, 1, C.wallHi)
-        W(48, 104, 32, 1, C.wallHi)
-        for x = 2, 30, 6 do W(x, 106, 4, 1, C.wallDk) end
-        for x = 50, 78, 6 do W(x, 106, 4, 1, C.wallDk) end
-        -- 门框
-        W(31, 102, 2, 10, C.wood1)
-        W(47, 102, 2, 10, C.wood1)
-        W(31, 102, 18, 1, C.wood2)
+function SceneView:DrawFrontWall()
+    W(0, 192, 64, 8, SIDEWALL_IN)
+    W(80, 192, 64, 8, SIDEWALL_IN)
+    W(0, 192, 64, 1, SIDEWALL_HI)
+    W(80, 192, 64, 1, SIDEWALL_HI)
+    W(0, 198.5, 64, 1.5, SIDEWALL_OUT)
+    W(80, 198.5, 64, 1.5, SIDEWALL_OUT)
+
+    -- 正门石拱木门 + 门前迎宾地毯
+    DrawSpriteBox("rug_door", 64, 199, 16, 9)
+    if not DrawSpriteBox("arch_door", 63, 179, 18, 22) then
+        W(63, 188, 2, 12, C.wood1)
+        W(79, 188, 2, 12, C.wood1)
+        W(63, 188, 18, 2, C.wood2)
     end
-    -- 门铃：来客时摆动（×2 半像素）
+    -- 门铃
     local swing = 0
     if self.bellT < 0.8 then swing = floor(sin(self.bellT * 30) * 3 * (1 - self.bellT / 0.8) + 0.5) end
-    Hp(80, 205, 1, 2, C.ink)
-    Hp(78 + swing, 207, 5, 4, C.ink)
-    Hp(79 + swing, 208, 3, 2, C.gold)
-    Hp(79 + swing, 208, 1, 1, C.goldHi)
-    Hp(80 + swing, 211, 1, 1, C.amberDk)
+    Hp(144, 376, 1, 2, C.ink)
+    Hp(142 + swing, 378, 5, 4, C.ink)
+    Hp(143 + swing, 379, 3, 2, C.gold)
 end
 
--- ---------------------------------------------------------------- 家具
+-- ---------------------------------------------------------------------------
+-- 家具绘制（全动态布局支持横竖旋转与 HD 贴图 + 程序兜底）
+-- ---------------------------------------------------------------------------
 local function DrawShelfBooks(i, x0, y0, t, useArt)
-    local shelf = State.data.shelves[i]
+    local shelf = State.data.shelves and State.data.shelves[i]
+    if not shelf then return end
     local sm = useArt and Art.Meta("shelf")
     local slots = sm and sm.slots
+    local scaleD = (sm and sm.density) or 4
     for s = 1, 4 do
         local key = shelf[s]
         if key ~= "" then
@@ -485,24 +812,26 @@ local function DrawShelfBooks(i, x0, y0, t, useArt)
             if title then
                 local rowIdx = (s <= 2) and 1 or 2
                 local sl = slots and slots[rowIdx]
-                local hx = x0 * 2 + (sl and sl[1] or 4) + ((s - 1) % 2) * 12
-                local hy = (y0 - 5) * 2 + (sl and sl[2] or ((s <= 2) and 4 or 14))
+                local bx, by
+                if sl then
+                    bx = x0 + sl[1] / scaleD + ((s - 1) % 2) * (sl[3] / scaleD * 0.52)
+                    by = y0 + sl[2] / scaleD
+                else
+                    bx = x0 + 3 + ((s - 1) % 2) * 5
+                    by = y0 + ((s <= 2) and 4 or 9)
+                end
+                local hx, hy = bx * 2, by * 2
                 local g = Config.GENRES[title.genre].color
                 local q = quality.id
                 local qc = Pix.Q[q]
-                -- 10×8 半像素书脊
-                Hp(hx, hy, 10, 8, C.ink)
-                Hp(hx + 1, hy + 1, 4, 6, g)
-                Hp(hx + 5, hy + 2, 3, 5, C.cream)
-                Hp(hx + 5, hy + 5, 3, 1, C.paperDk)
-                Hp(hx + 8, hy + 1, 1, 6, g)
-                Hp(hx + 1, hy + 3, 4, 2, qc)
-                Hp(hx + 8, hy + 3, 1, 2, qc)
+                Hp(hx, hy, 9, 7, C.ink)
+                Hp(hx + 1, hy + 1, 4, 5, g)
+                Hp(hx + 5, hy + 1, 3, 5, C.cream)
+                Hp(hx + 1, hy + 2, 4, 2, qc)
                 if q >= 4 then
                     Hp(hx + 1, hy + 1, 4, 1, C.gold)
-                    Hp(hx + 1, hy + 6, 4, 1, C.gold)
                 end
-                if q == 5 and floor(t * 2 + i + s) % 4 == 0 then
+                if q >= 5 and floor(t * 2 + i + s) % 4 == 0 then
                     Hp(hx + 6, hy - 1, 2, 2, C.white)
                 end
             end
@@ -510,281 +839,243 @@ local function DrawShelfBooks(i, x0, y0, t, useArt)
     end
 end
 
-function SceneView:DrawShelf(i)
-    local s = Map.shelves[i]
-    local x0, y0 = s.c * 8, s.r * 8
-    if not State.ShelfUnlocked(i) then
-        if T("shelf_locked", x0, y0 - 5) then return end
-        W(x0, y0 - 5, 16, 13, C.ink, 200)
-        W(x0 + 1, y0 - 4, 14, 11, LOCK_BODY)
-        W(x0 + 2, y0 - 3, 12, 4, LOCK_DARK)
-        W(x0 + 2, y0 + 2, 12, 4, LOCK_DARK)
-        W(x0 + 2, y0 - 3, 2, 1, LOCK_WEB, 90)
-        W(x0 + 2, y0 - 2, 1, 1, LOCK_WEB, 90)
-        Sprites.Icon(nv, "lock", OX + (x0 + 5) * Z, OY + (y0 - 3) * Z, max(1, Z // 2))
+function SceneView:DrawShelfItem(it)
+    local bindId = it.bindId or 1
+    local x0, y0 = it.c * 8, it.r * 8
+    ContactShadow(x0, y0 + (it.h - 0.3) * 8, it.w * 8, 3.5, 68)
+    if it.type == "book_table" then
+        local ww, wh = it.w * 8, (it.rot == 1) and 18 or 14
+        local dy = y0 + it.h * 8 - wh
+        if not DrawSpriteBox("book_table", x0, dy, ww, wh) then
+            W(x0, y0 - 2, it.w * 8, it.h * 8 + 2, C.ink)
+            W(x0 + 1, y0 - 1, it.w * 8 - 2, it.h * 8, C.wood4)
+        end
+        DrawShelfBooks(bindId, x0, dy, self.t, false)
         return
     end
-    local useArt = T("shelf", x0, y0 - 5)
-    if not useArt then
-        W(x0, y0 - 5, 16, 13, C.ink)
-        W(x0 + 1, y0 - 4, 14, 11, C.wood2)
-        W(x0 + 1, y0 - 4, 14, 1, C.wood3)
-        W(x0 + 2, y0 - 3, 12, 4, C.wood0)
-        W(x0 + 2, y0 + 2, 12, 4, C.wood0)
-        W(x0 + 1, y0 + 1, 14, 1, C.wood3)
-        W(x0 + 1, y0 + 6, 14, 1, C.wood3)
-        W(x0 + 1, y0 + 7, 14, 1, C.wood1)
+
+    if it.rot == 1 then
+        -- 竖排侧面书架 (1×2)
+        if not DrawSpriteBox("shelf_v", x0 - 1, y0 + 16 - 24, 10, 24) then
+            W(x0 + 1, y0 - 2, 6, 18, C.wood2)
+            W(x0 + 2, y0, 4, 14, C.wood3)
+        end
+        local sh = State.data.shelves and State.data.shelves[bindId]
+        if sh then
+            for s = 1, 4 do
+                if sh[s] ~= "" then
+                    local title = State.BookInfo(sh[s])
+                    if title then W(x0 + 3, y0 + s * 3 - 2, 3, 2, Config.GENRES[title.genre].color) end
+                end
+            end
+        end
+    else
+        -- 正向双层书架 (2×1)
+        local sy = y0 + 8 - 18
+        local useArt = T("shelf", x0, sy)
+        if not useArt then
+            W(x0, y0 - 5, 16, 13, C.ink)
+            W(x0 + 1, y0 - 4, 14, 11, C.wood2)
+            W(x0 + 2, y0 - 3, 12, 4, C.wood0)
+            W(x0 + 2, y0 + 2, 12, 4, C.wood0)
+        end
+        DrawShelfBooks(bindId, x0, sy, self.t, useArt)
     end
-    DrawShelfBooks(i, x0, y0, self.t, useArt)
 end
 
-function SceneView:DrawCounter()
-    local x0, y0 = Map.counter.c * 8, Map.counter.r * 8
-    if not T("counter", x0, y0 - 7) then
-        W(x0, y0 - 2, 24, 10, C.ink)
-        W(x0, y0 - 1, 24, 3, C.wood4)
-        W(x0, y0 - 1, 24, 1, C.cream, 120)
-        W(x0, y0 + 2, 24, 5, C.wood2)
-        for x = 5, 23, 6 do W(x0 + x, y0 + 2, 1, 5, C.wood1) end
-        W(x0, y0 + 7, 24, 1, C.wood0)
-        -- 收银机
-        W(x0 + 14, y0 - 7, 7, 6, C.ink)
-        W(x0 + 15, y0 - 6, 5, 4, C.metalDk)
-        W(x0 + 16, y0 - 5, 3, 1, C.green)
-        W(x0 + 14, y0 - 2, 7, 1, C.metal)
-        -- 台灯 + 书堆
-        W(x0 + 3, y0 - 4, 5, 1, C.red)
-        W(x0 + 3, y0 - 3, 5, 1, C.blue)
-        W(x0 + 3, y0 - 2, 5, 1, C.green)
-        W(x0 + 10, y0 - 6, 1, 5, C.ink)
-        W(x0 + 9, y0 - 7, 3, 2, C.lamp)
+function SceneView:DrawCabinetItem(it)
+    local i = it.bindId or 1
+    local x0, y0 = it.c * 8, it.r * 8
+    ContactShadow(x0, y0 + it.h * 8 - 2.5, it.w * 8, 3.5, 72)
+    local sy = y0 + it.h * 8 - 21
+    if not DrawSpriteBox("display_cabinet", x0, sy, it.w * 8, 21) then
+        W(x0, y0 - 10, it.w * 8, 18, C.ink)
+        W(x0 + 1, y0 - 9, it.w * 8 - 2, 10, CAB_GLASS, 190)
+        W(x0 + 1, y0 + 1, it.w * 8 - 2, 6, C.wood3)
     end
-    -- 结账进度
+    local key = State.data.cabinets and State.data.cabinets[i]
+    if key and key ~= "" then
+        local title, quality = State.BookInfo(key)
+        if title then
+            local g = Config.GENRES[title.genre].color
+            local qc = Pix.Q[quality.id] or C.gold
+            local cx = x0 + it.w * 4
+            local bx, by = cx * 2 - 4, (sy + 8) * 2
+            Hp(bx - 1, by + 1, 10, 12, C.ink, 90)
+            Hp(bx, by, 9, 11, C.ink)
+            Hp(bx + 1, by + 1, 7, 9, g)
+            Hp(bx + 1, by + 1, 2, 9, C.cream, 180)
+            Hp(bx + 4, by + 3, 3, 3, qc)
+            if floor(self.t * 3 + i) % 3 == 0 then
+                W(cx + 2, sy + 7, 1, 1, C.goldHi)
+            end
+        end
+    end
+end
+
+function SceneView:DrawReadTableItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    local ww, wh = it.w * 8, it.h * 8
+    local bid = it.bindId or 1
+    local s1Idx = (bid - 1) * 2 + 1
+    ContactShadow(x0 - 1, y0 + wh - 2.5, ww + 2, 3.5, 68)
+    if it.rot == 1 then
+        -- 竖向 1×2：上下两椅夹中央台灯书桌
+        DrawSpriteBox("chair", x0 - 0.5, y0 - 3, 9, 10)
+        DrawSpriteBox("table", x0 - 3, y0 + 2, 14, 12)
+        DrawSpriteBox("chair", x0 - 0.5, y0 + 8, 9, 10)
+    else
+        -- 横向 2×1：左右两椅夹中央台灯书桌
+        if not DrawSpriteBox("chair", x0 - 2.5, y0 - 2.5, 9, 11) then
+            W(x0, y0, 6, 7, C.wood2)
+        end
+        if not DrawSpriteBox("chair", x0 + ww - 6.5, y0 - 2.5, 9, 11, true) then
+            W(x0 + 10, y0, 6, 7, C.wood2)
+        end
+        if not DrawSpriteBox("table", x0 + 1.5, y0 - 4, 13, 12) then
+            W(x0 + 3, y0, 10, 7, C.wood4)
+        end
+    end
+    for k = 0, 1 do
+        local occ = World.seatOcc and World.seatOcc[s1Idx + k]
+        if occ and occ.drinkServed and occ.drink then
+            local dk = Config.DRINKS[occ.drink]
+            local cx = x0 + (k == 0 and 4.5 or 9.5)
+            local cy = y0 + 0.5
+            Sprites.Cup(nv, OX + floor(cx * Z), OY + floor(cy * Z), Z * 0.25 * 0.75, dk.color, 1)
+        end
+    end
+end
+
+function SceneView:DrawCounterItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    local ww, wh = it.w * 8, it.h * 8
+    ContactShadow(x0, y0 + wh - 2.5, ww, 3.5, 76)
+    local sprH = (it.rot == 1) and max(wh, 18) or 16
+    local sy = y0 + wh - sprH
+    if not DrawSpriteBox("counter", x0, sy, ww, sprH) then
+        W(x0, y0 - 2, ww, wh + 2, C.ink)
+        W(x0 + 1, y0 - 1, ww - 2, wh, C.wood3)
+    end
     if World.checkoutT > 0 then
         local v = World.checkoutT / max(0.01, World.checkoutNeed)
-        W(x0 + 3, y0 - 12, 18, 3, C.ink)
-        W(x0 + 4, y0 - 11, floor(16 * min(1, v) + 0.5), 1, C.green)
+        W(x0 + 3, sy - 4, ww - 6, 3, C.ink)
+        W(x0 + 4, sy - 3, max(1, floor((ww - 8) * min(1, v) + 0.5)), 1, C.green)
     end
 end
 
-function SceneView:DrawBar()
-    local x0, y0 = Map.bar.c * 8, Map.bar.r * 8
-    local t = self.t
-    if not T("bar", x0, y0 - 4) then
-        -- 台面：薄荷绿条纹前脸
-        W(x0, y0 - 2, 24, 10, C.ink)
-        W(x0, y0 - 1, 24, 3, C.wood4)
-        W(x0, y0 - 1, 24, 1, C.cream, 120)
-        W(x0, y0 + 2, 24, 5, C.teal)
-        for x = 0, 23, 4 do W(x0 + x, y0 + 2, 2, 5, C.tealDk, 120) end
-        W(x0, y0 + 7, 24, 1, C.wood0)
-        -- 水果篮
-        W(x0 + 1, y0 - 4, 8, 3, C.ink)
-        W(x0 + 2, y0 - 3, 6, 1, C.wood3)
+function SceneView:DrawBarItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    local ww, wh = it.w * 8, it.h * 8
+    ContactShadow(x0, y0 + wh - 2.5, ww, 3.5, 76)
+    local sprH = (it.rot == 1) and max(wh, 18) or 16
+    local sy = y0 + wh - sprH
+    if not DrawSpriteBox("bar", x0, sy, ww, sprH) then
+        W(x0, y0 - 2, ww, wh + 2, C.ink)
+        W(x0 + 1, y0 - 1, ww - 2, wh, C.teal)
     end
-    -- 水果篮里的水果（已解锁，8×8 半像素，嵌在篮内）
-    local lv = State.Level("menu")
-    for k, dk in ipairs(Config.DRINKS) do
-        if dk.unlock <= lv then
-            local fx = x0 + 1.2 + (k - 1) * 1.3
-            Sprites.Fruit(nv, OX + fx * Z, OY + (y0 - 5.3) * Z, Z / 4, dk)
-        end
-    end
-
-    -- 果汁机
     local drink = World.brewDrink and Config.DRINKS[World.brewDrink]
-    local prog = drink and min(1, World.brewT / max(0.01, World.brewNeed)) or 0
-    local shake = (drink and floor(t * 40) % 2 == 1) and 1 or 0
-    -- 布局（世界像素，相对吧台左缘）：水果篮 1~9 | 杯子 10~13（店主正前方）| 果汁机 15~23（吧台右端）
-    local jx = x0 + 15
-    local lightOn = drink and true or (floor(t * 1.5) % 2 == 0)
-    if T("juicer_base", jx - 3, y0 - 7) then
-        local jm = Art.Meta("juicer_base")
-        local lt = jm and jm.light
-        local lx = lt and (jx - 3 + lt[1] / 2) or (jx + 2)
-        local ly = lt and (y0 - 7 + lt[2] / 2) or (y0 - 4)
-        local lw = lt and (lt[3] / 2) or 1
-        local lh = lt and (lt[4] / 2) or 1
-        W(lx, ly, lw, lh, drink and C.red or C.green, lightOn and 255 or 90)
-    else
-        -- 机座
-        W(jx, y0 - 7, 8, 6, C.ink)
-        W(jx + 1, y0 - 6, 6, 4, C.metalDk)
-        W(jx + 1, y0 - 6, 6, 1, C.metal)
-        W(jx + 2, y0 - 4, 1, 1, drink and C.red or C.green, lightOn and 255 or 90)
-        -- 出汁嘴朝左，正对下面的杯子
-        W(jx - 3, y0 - 7, 3, 1, C.metal)
-        W(jx - 3, y0 - 6, 1, 1, C.metalDk)
-    end
-    -- 玻璃罐（工作时左右震动 1 个基准像素，12×22 半像素）
-    JX = OX + (jx + 1) * Z + shake
-    JY = OY + (y0 - 18) * Z
-    local jarArt = Art.DrawScaled(nv, "juicer_jar", JX, JY, Z / 2)
-    local jm = jarArt and Art.Meta("juicer_jar")
-    local liq = jm and jm.liquid
-    local lx = liq and liq[1] or 2
-    local ly = liq and liq[2] or 6
-    local lw = liq and liq[3] or 8
-    local lh = min(liq and liq[4] or 14, 14)
-    if not jarArt then
-        Jhl(0, 4, 12, 18, C.ink)
-        Jhl(2, 6, 8, 15, C.glass, 150)
-        Jhl(2, 2, 8, 2, C.metalDk)
-        Jhl(4, 0, 4, 2, C.metalDk)
-    end
     if drink then
-        local h = floor(2 + (lh - 2) * prog + 0.5)
-        local topY = ly + lh - h
-        Jhl(lx, topY, lw, h, drink.color)
-        Jhl(lx, topY, lw, 1, C.white, 130)
-        -- 刀片旋转：4 态交替
-        local bf = floor(t * 32) % 4
-        local byBlade = ly + lh - 4
-        if bf == 0 then
-            Jhl(lx + 1, byBlade + 1, lw - 2, 1, C.metal)
-        elseif bf == 1 then
-            Jhl(lx + 1, byBlade, 2, 2, C.metal)
-            Jhl(lx + lw - 3, byBlade + 2, 2, 2, C.white, 190)
-        elseif bf == 2 then
-            Jhl(lx + lw // 2 - 1, byBlade - 1, 2, 4, C.metal)
-        else
-            Jhl(lx + lw - 3, byBlade, 2, 2, C.metal)
-            Jhl(lx + 1, byBlade + 2, 2, 2, C.white, 190)
-        end
-        -- 果块翻滚（2×2 半像素）
-        local bx = lx + floor((lw - 2) * 0.5 * (1 + sin(t * 26)))
-        local by = floor(ly + lh - h * 0.6 - 1.5 * (1 + sin(t * 19)))
-        if by >= ly and by + 2 <= ly + lh then Jhl(bx, by, 2, 2, drink.fruitHi) end
-        local bx2 = lx + floor((lw - 2) * 0.5 * (1 + cos(t * 22)))
-        local by2 = floor(ly + lh - h * 0.45 - 1.5 * (1 + cos(t * 17)))
-        if by2 >= ly and by2 + 2 <= ly + lh then Jhl(bx2, by2, 2, 2, drink.fruit) end
-        -- 投料：进度刚开始时一颗 8×8 水果从上方落进罐子
-        if prog < 0.25 then
-            local fy = -8 + prog / 0.25 * 14
-            Sprites.Fruit(nv, JX + (lx + 1) * (Z / 2), JY + floor(fy * (Z / 2)), Z / 4, drink)
-        end
-        Jhl(lx + 1, ly + 1, 1, lh - 3, C.white, 120)
-    else
-        if not jarArt then Jhl(lx, ly + lh - 2, lw, 2, C.paperDk, 140) end
-        Jhl(lx + 1, ly + 1, 1, lh - 3, C.white, 120)
-    end
-    -- 出汁口下的杯子：12×16 半像素
-    local cupX, cupY = x0 + 10, y0 - 6
-    if drink then
-        local fill = max(0, (prog - 0.4) / 0.6)
-        Sprites.Cup(nv, OX + cupX * Z, OY + cupY * Z, Z / 4, drink.color, fill)
-    elseif World.dingT < 0.5 then
-        local hop = floor(sin(World.dingT / 0.5 * math.pi) * 4)
-        local last = Config.DRINKS[World.player.carry or 1] or Config.DRINKS[1]
-        Sprites.Cup(nv, OX + cupX * Z, OY + (cupY - hop) * Z, Z / 4, last.color, 1)
-    end
-    -- 榨汁进度
-    if drink then
-        W(x0 + 13, y0 - 20, 11, 3, C.ink)
-        W(x0 + 14, y0 - 19, floor(9 * prog + 0.5), 1, drink.color)
+        local prog = min(1, World.brewT / max(0.01, World.brewNeed))
+        W(x0 + 4, sy - 5, ww - 8, 3, C.ink)
+        W(x0 + 5, sy - 4, max(1, floor((ww - 10) * prog + 0.5)), 1, drink.color)
     end
     if World.dingT < 0.7 then
         local a = floor(255 * (1 - World.dingT / 0.7))
-        Pix.TextOutline(nv, OX + (x0 + 11) * Z, OY + (y0 - 16) * Z - floor(World.dingT * 20), "叮!", 12, C.goldHi,
+        Pix.TextOutline(nv, OX + (x0 + ww * 0.5) * Z, OY + (sy - 4) * Z - floor(World.dingT * 18), "叮!", 12, C.goldHi,
             "center", a)
     end
 end
 
-function SceneView:DrawTable(seatIdx)
-    local s = Map.seats[seatIdx]
-    local x0, y0 = s.table[1] * 8, s.table[2] * 8
-    local useArt = T("table", x0, y0 - 2)
-    if not useArt then
-        W(x0 + 1, y0 + 1, 6, 6, C.ink)
-        W(x0, y0 + 2, 8, 4, C.ink)
-        W(x0 + 1, y0 + 2, 6, 4, C.wood4)
-        W(x0 + 2, y0 + 2, 4, 1, C.cream, 140)
-        W(x0 + 3, y0 + 7, 2, 1, C.wood1)
-        -- 台灯
-        W(x0 + 3, y0 - 1, 2, 3, C.ink)
-        W(x0 + 2, y0 - 2, 4, 2, C.lamp)
-    end
-    -- 已送达的果汁放在桌上（12×16 缩成桌面小杯）
-    local tm = useArt and Art.Meta("table")
-    local cups = tm and tm.cups
-    for k = 0, 1 do
-        local occ = World.seatOcc[seatIdx + k]
-        if occ and occ.drinkServed and occ.drink then
-            local dk = Config.DRINKS[occ.drink]
-            local cp = cups and cups[k + 1]
-            local cx = cp and (x0 + cp[1] / 2) or (x0 + (k == 0 and 1 or 5))
-            local cy = cp and (y0 - 2 + cp[2] / 2) or (y0 + 2)
-            Sprites.Cup(nv, OX + floor(cx * Z), OY + floor(cy * Z), Z / 4 * 0.75, dk.color, 1)
+function SceneView:DrawDecorPropItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    local ww, wh = it.w * 8, it.h * 8
+    ContactShadow(x0, y0 + wh - 2, ww, 3, 62)
+    if it.type == "sofa" then
+        local sw, sh = max(ww, 16), 13
+        local sy = y0 + wh - sh
+        if not DrawSpriteBox("sofa", x0 - (sw - ww) * 0.5, sy, sw, sh) then
+            W(x0, y0 - 2, ww, wh + 2, SOFA_BODY)
+        end
+    elseif it.type == "floor_lamp" then
+        if not T("floor_lamp", x0, y0 + 8 - 22) then
+            W(x0 + 2, y0 - 10, 4, 3, C.lamp)
+            W(x0 + 3, y0 - 7, 2, 13, C.wood1)
+        end
+    elseif it.type == "plant_tall" then
+        if not DrawSpriteBox("plant_tall", x0 - 2, y0 + 8 - 18, 12, 18) then
+            W(x0 + 2, y0, 4, 7, C.leaf)
+        end
+    elseif it.type == "plant_small" then
+        local sway = sin(self.t * 1.6 + (it.uid or 1) * 2) * 0.35
+        if not DrawSpriteBox("plant_small", x0 - 1 + sway, y0 + 8 - 13, 10, 13) then
+            W(x0 + 2, y0 + 2, 4, 5, C.leaf)
+        end
+    elseif it.type == "globe_stand" then
+        if not DrawSpriteBox("globe_stand", x0 - 2, y0 + 8 - 17, 12, 17) then
+            W(x0 + 2, y0 - 4, 4, 10, C.gold)
         end
     end
 end
 
-function SceneView:DrawChair(i)
-    local s = Map.seats[i]
-    local x0, y0 = s.chair[1] * 8, s.chair[2] * 8
-    local locked = i > State.SeatsUnlocked()
-    local a = locked and 110 or 255
-    if not T("chair", x0, y0 - 1, s.face == "left", a / 255) then
-        local back = (s.face == "right") and (x0 + 1) or (x0 + 5)
-        W(x0 + 1, y0 + 3, 6, 4, C.ink, a)
-        W(x0 + 2, y0 + 3, 4, 2, C.wood3, a)
-        W(back, y0 - 1, 2, 7, C.ink, a)
-        W(back, y0, 2, 5, C.wood2, a)
-        W(x0 + 2, y0 + 7, 1, 1, C.wood0, a)
-        W(x0 + 5, y0 + 7, 1, 1, C.wood0, a)
-    end
-    if locked then
-        Sprites.Icon(nv, "lock", OX + (x0 + 1) * Z, OY + (y0 + 1) * Z, max(1, Z // 2))
-    end
+function SceneView:DrawStreetLamp(i)
+    local sl = Map.streetLamps[i]
+    local x0, y0 = sl[1] * 8, sl[2] * 8
+    ContactShadow(x0, y0 + 6, 8, 3, 66)
+    if T("street_lamp", x0, y0 + 8 - 30) then return end
+    W(x0 + 1, y0 - 18, 6, 4, C.ink)
+    W(x0 + 2, y0 - 17, 4, 3, C.lamp)
+    W(x0 + 3, y0 - 14, 2, 20, C.metalDk)
 end
 
-function SceneView:DrawPlant(i)
-    local p = Map.plants[i]
-    local x0, y0 = p[1] * 8, p[2] * 8
-    local sway = (sin(self.t * 1.6 + i * 2) > 0.6) and 1 or 0
-    if T("plant_pot", x0, y0 + 3) and T("plant_foliage", x0 + sway * 0.5, y0 - 4) then return end
-    W(x0 + 2, y0 + 3, 4, 5, C.ink)
+function SceneView:DrawTree(i)
+    local tr = Map.trees[i]
+    local x0, y0 = tr[1] * 8, tr[2] * 8
+    ContactShadow(x0 - 2, y0 + 5, 12, 4, 72)
+    if T("tree_pot", x0 - 4, y0 + 8 - 22) then return end
     W(x0 + 2, y0 + 4, 4, 3, C.pot)
-    W(x0 + 2, y0 + 4, 4, 1, C.potDk)
-    W(x0 + 1 + sway, y0 - 3, 6, 6, C.leafDk)
-    W(x0 + 2 + sway, y0 - 4, 4, 5, C.leaf)
-    W(x0 + sway, y0, 2, 2, C.leaf)
-    W(x0 + 6 + sway, y0 - 1, 2, 2, C.leaf)
-    W(x0 + 3 + sway, y0 - 3, 1, 2, LEAF_HI)
+    W(x0, y0 - 11, 8, 8, C.leaf)
 end
 
--- ---------------------------------------------------------------- 人物（16×22 ×2 半像素）
-function SceneView:DrawActor(a, pal, isCust)
+-- ---------------------------------------------------------------------------
+-- 人物绘制（HD 32-bit 角色贴图 + 行走微晃 + Sprites.Char 程序兜底）
+-- ---------------------------------------------------------------------------
+function SceneView:DrawActor(a, pal, isCust, spriteKey)
+    if a.active == false then return end
     local sitting = isCust and a.state == "sit"
-    local frame = (a.moving and floor(a.anim * 7) % 2) or 0
-    local bob = (frame == 1) and -1 or 0
+    local moving = a.moving or (a.vx ~= nil and not a.turned) or a.turned
+    local bobPx = moving and abs(sin((a.anim or self.t) * 8)) * 1.1 or 0
     local wx, wy = a.x * 8, a.y * 8
-    local hs = Z / 2
-    -- 12×2 半像素脚底阴影
-    Hp(wx * 2 - 6, wy * 2 + 4, 12, 2, C.ink, 70)
+
+    ContactShadow(wx - 4, wy + 1.5, 8, 3, 72)
+
+    local spr = spriteKey
+    if not spr then
+        if a == World.player then spr = "char_manager"
+        elseif a == World.cashier then spr = "char_cashier"
+        elseif a == World.barista then spr = "char_barista"
+        elseif isCust and a.type then spr = CHAR_SPRITES[a.type.id] or "char_student"
+        else spr = PED_SPRITES[(a.uid or floor((a.targetDoorX or 8) * 7)) % #PED_SPRITES + 1]
+        end
+    end
+
+    local drawY = wy + 3 - 15 - bobPx + (sitting and 1.2 or 0)
+    if DrawSpriteBox(spr, wx - 5.5, drawY, 11, 15, a.dir == "left") then
+        return
+    end
+
+    local hs = Z * 0.5
+    local frame = (moving and floor((a.anim or 0) * 7) % 2) or 0
+    local bob = (frame == 1) and -1 or 0
     local sx = OX + floor((wx - 4) * Z)
-    local sy = OY + floor((wy + 3 - 11) * Z) + bob * max(1, Z // 4)
+    local sy = OY + floor((wy + 3 - 11) * Z) + bob * max(1, floor(Z * 0.25))
     if sitting then sy = sy + Z end
     Sprites.Char(nv, sx, sy, hs, pal, a.dir, frame, sitting)
-    -- 手里的书 / 阅读中的书（半像素绘制）
-    if isCust and a.book then
-        local title = State.BookInfo(a.book)
-        local g = title and Config.GENRES[title.genre].color or C.red
-        if sitting and a.drinkServed then
-            local flip = floor(self.t * 0.8 + a.uid) % 3 == 0
-            local bx = (a.dir == "left") and 0 or 10
-            Pix.Rect(nv, sx + bx * hs, sy + 12 * hs, 6 * hs, 4 * hs, C.ink)
-            Pix.Rect(nv, sx + (bx + 1) * hs, sy + 13 * hs, 4 * hs, 2 * hs, C.cream)
-            Pix.Rect(nv, sx + (bx + 2) * hs, sy + 13 * hs, 2 * hs, 2 * hs, flip and C.paperDk or g)
-        elseif not sitting then
-            local bx = (a.dir == "left") and 0 or ((a.dir == "right") and 11 or 12)
-            Pix.Rect(nv, sx + bx * hs, sy + 12 * hs, 4 * hs, 6 * hs, C.ink)
-            Pix.Rect(nv, sx + (bx + 1) * hs, sy + 13 * hs, 2 * hs, 4 * hs, g)
-        end
-    end
 end
 
--- ---------------------------------------------------------------- 气泡 / 提示
+-- ---------------------------------------------------------------------------
+-- 气泡 / 未解锁丝绒围栏与扩建浮标 / 建造网格与幽灵预览 / 光影
+-- ---------------------------------------------------------------------------
 local function BubbleBox(bx, by, edge)
     W(bx, by, 10, 8, C.ink)
     W(bx + 1, by + 1, 8, 6, edge or C.cream)
@@ -804,69 +1095,32 @@ function SceneView:DrawBubble(cust)
     local bx, by
     if useArt then
         bx = floor(cust.x * 8 - 6)
-        by = floor(cust.y * 8 - 22)
-        if cust.state == "sit" then by = by + 1 end
+        by = floor(cust.y * 8 - 24)
         useArt = T("bubble", bx, by)
     end
-
     if useArt then
         local inn = bm.inner
-        local rx = OX + (bx + (inn and inn[1] or 2) / 2) * Z
-        local ry = OY + (by + (inn and inn[2] or 2) / 2) * Z
-        local rw = (inn and inn[3] or 20) / 2 * Z
-        local rh = (inn and inn[4] or 16) / 2 * Z
+        local rx = OX + (bx + (inn and inn[1] or 2) * 0.5) * Z
+        local ry = OY + (by + (inn and inn[2] or 2) * 0.5) * Z
+        local rw = (inn and inn[3] or 20) * 0.5 * Z
+        local rh = (inn and inn[4] or 16) * 0.5 * Z
         if b == "drink" then
             local dk = Config.DRINKS[cust.drink] or Config.DRINKS[1]
             local s = min(rw / 14, rh / 18)
-            Sprites.Cup(nv, rx + floor((rw - 12 * s) / 2), ry + floor((rh - 16 * s) / 2), s, dk.color, 1)
+            Sprites.Cup(nv, rx + floor((rw - 12 * s) * 0.5), ry + floor((rh - 16 * s) * 0.5), s, dk.color, 1)
         else
             local ic = BUBBLE_ICON[b]
             if ic then
                 local isz = (Z >= 3) and 24 or 12
-                local ix = rx + floor((rw - isz) / 2)
-                local iy = ry + floor((rh - isz) / 2)
-                Sprites.Icon(nv, ic, ix, iy, isz // 12)
+                Sprites.Icon(nv, ic, rx + floor((rw - isz) * 0.5), ry + floor((rh - isz) * 0.5), isz // 12)
             end
         end
     else
         bx = floor(cust.x * 8 - 5)
-        by = floor(cust.y * 8 - 19)
-        if cust.state == "sit" then by = by + 1 end
-        if b == "angry" then
-            BubbleBox(bx, by, BUBBLE_ANGRY)
-            W(bx + 4, by + 1, 2, 4, C.red)
-            W(bx + 4, by + 6, 2, 1, C.red)
-        else
-            BubbleBox(bx, by)
-            if b == "buy" then
-                W(bx + 4, by + 2, 2, 4, C.gold)
-                W(bx + 3, by + 3, 4, 2, C.gold)
-                W(bx + 4, by + 3, 1, 1, C.goldHi)
-                W(bx + 5, by + 4, 1, 1, C.amberDk)
-            elseif b == "rent" then
-                W(bx + 2, by + 2, 6, 4, C.blue)
-                W(bx + 2, by + 2, 3, 3, C.cream)
-                W(bx + 5, by + 2, 3, 3, C.white)
-                W(bx + 4, by + 2, 1, 4, C.wood1)
-            elseif b == "drink" then
-                local dk = Config.DRINKS[cust.drink] or Config.DRINKS[1]
-                W(bx + 3, by + 2, 4, 5, C.ink)
-                W(bx + 4, by + 3, 2, 3, dk.color)
-                W(bx + 5, by + 1, 1, 2, C.red)
-            elseif b == "confused" then
-                W(bx + 3, by + 1, 3, 1, C.textDk)
-                W(bx + 5, by + 2, 1, 1, C.textDk)
-                W(bx + 4, by + 3, 1, 2, C.textDk)
-                W(bx + 4, by + 6, 1, 1, C.textDk)
-            elseif b == "heart" then
-                W(bx + 2, by + 2, 2, 2, C.red)
-                W(bx + 6, by + 2, 2, 2, C.red)
-                W(bx + 3, by + 3, 4, 2, C.red)
-                W(bx + 4, by + 5, 2, 1, C.red)
-            end
-        end
+        by = floor(cust.y * 8 - 20)
+        BubbleBox(bx, by, b == "angry" and BUBBLE_ANGRY or nil)
     end
-    -- 耐心条
+
     local waiting = (b == "buy" or b == "rent") or (b == "drink" and not cust.drinkServed)
     if waiting and cust.patienceMax > 0 then
         local v = max(0, cust.patience / cust.patienceMax)
@@ -880,32 +1134,180 @@ function SceneView:DrawBubble(cust)
     OY = saveOY
 end
 
-function SceneView:DrawHintArrow()
-    local ht = World.hintTarget
-    if not ht.kind then return end
-    local x, y
-    if ht.kind == "counter" then
-        x, y = Map.counter.staff[1] * 8 + 4, Map.counter.staff[2] * 8 - 6
-    elseif ht.kind == "bar" then
-        x, y = Map.bar.staff[1] * 8 + 4, Map.bar.staff[2] * 8 - 6
-    elseif ht.kind == "shelf" then
-        local s = Map.shelves[ht.idx]
-        x, y = s.c * 8 + 8, s.r * 8 - 12
-    elseif ht.kind == "seat" then
-        local s = Map.seats[ht.idx]
-        x, y = s.chair[1] * 8 + 4, s.chair[2] * 8 - 18
-    else
-        return
+function SceneView:DrawLockedZones(l)
+    local coins = State.data.coins or 0
+    for idx = 1, 3 do
+        local zid = EXPAND_ZONES[idx]
+        local hit = self.zoneSignHits[idx]
+        hit.active = false
+        local z = Map.ZONES[zid]
+        local unlocked = State.ZoneUnlocked(zid)
+        local anim = self.zoneAnim
+        local animating = (anim.id == zid)
+
+        if not unlocked or animating then
+            local fade = animating and max(0, 1 - anim.t / 0.6) or 1
+            if fade > 0.01 then
+                W(z.c0 * 8, z.r0 * 8, (z.c1 - z.c0 + 1) * 8, (z.r1 - z.r0 + 1) * 8, LOCK_ZONE_OV, floor(68 * fade))
+            end
+            local ropes = ZONE_ROPES[zid]
+            local barAlpha = animating and max(0, 1 - anim.t / 0.45) or 1
+            if ropes and barAlpha > 0.01 then
+                for _, rp in ipairs(ropes) do
+                    local rx, ry = rp[1] * 8 - 6, rp[2] * 8 - 4
+                    if not T("rope_barrier", rx, ry, false, barAlpha) then
+                        W(rp[1] * 8 - 4, rp[2] * 8, 16, 2, C.red, floor(220 * barAlpha))
+                    end
+                end
+            end
+        end
+
+        if not unlocked then
+            local zcfg = Config.Find(Config.ZONES, zid)
+            local sx0, sy0 = Camera.ToScreen(z.c0 * 8, z.r0 * 8)
+            local sx1, sy1 = Camera.ToScreen((z.c1 + 1) * 8, (z.r1 + 1) * 8)
+            local vx0, vy0 = max(l.x, sx0), max(l.y, sy0)
+            local vx1, vy1 = min(l.x + l.w, sx1), min(l.y + l.h, sy1)
+            if vx1 - vx0 >= 28 and vy1 - vy0 >= 32 then
+                local canBuy = zcfg and (coins >= zcfg.cost)
+                local label = ZONE_SIGN_TXT[zid]
+                local pw, ph = 132, 32
+                local scx, scy = (vx0 + vx1) * 0.5, (vy0 + vy1) * 0.5
+                local px = max(l.x + 6, min(l.x + l.w - pw - 6, scx - pw * 0.5))
+                -- 顶部避让新手提示、底部避让右下角「装修」浮钮
+                local py = max(l.y + 96, min(l.y + l.h - ph - 58, scy - ph * 0.5))
+                Theme.Button(nv, px, py, pw, ph, canBuy and "green" or "cream", nil, false, false)
+                Theme.Icon(nv, canBuy and "ic_expand" or "ic_coin", px + 18, py + 15, 16)
+                Pix.UiText(nv, px + 32, py + 7, label or zid, 12,
+                    canBuy and TC.textLt or TC.textDk, "left", canBuy and OPT_SIGN_TXT or OPT_SIGN_SUB)
+                hit.active, hit.x, hit.y, hit.w, hit.h = true, px, py, pw, ph
+            end
+        end
     end
-    local b = floor(sin(self.t * 6) * 2.5 + 0.5)
-    local hx, hy = x * 2, y * 2 + b
-    Hp(hx - 5, hy - 2, 11, 6, C.ink)
-    Hp(hx - 4, hy + 4, 9, 2, C.ink)
-    Hp(hx - 2, hy + 6, 5, 2, C.ink)
-    Hp(hx - 4, hy - 1, 9, 5, C.gold)
-    Hp(hx - 2, hy + 4, 5, 2, C.gold)
-    Hp(hx - 1, hy + 6, 3, 1, C.gold)
-    Hp(hx - 3, hy, 3, 2, C.goldHi)
+end
+
+function SceneView:DrawBuildOverlay()
+    local b = self.build_
+    if not b.active then return end
+
+    -- 已解锁地面浅网格线（一次合批绘制）
+    nvgBeginPath(nv)
+    for r = 2, 23 do
+        for c = 0, Map.COLS - 1 do
+            if State.ZoneUnlocked(Map.ZoneOfTile(c, r)) then
+                nvgRect(nv, OX + c * 8 * Z, OY + r * 8 * Z, 8 * Z, 0.7)
+                nvgRect(nv, OX + c * 8 * Z, OY + r * 8 * Z, 0.7, 8 * Z)
+            end
+        end
+    end
+    nvgFillColor(nv, Pix.rgba(GRID_LINE, 48))
+    nvgFill(nv)
+
+    -- 门口迎宾禁挡框 (c=8..9, r=22..23)
+    W(64, 176, 16, 16, DOOR_MAT_FRAME, 28)
+    nvgBeginPath(nv)
+    nvgRect(nv, OX + 64 * Z, OY + 176 * Z, 16 * Z, 16 * Z)
+    nvgStrokeColor(nv, Pix.rgba(DOOR_MAT_FRAME, 165))
+    nvgStrokeWidth(nv, 1.5)
+    nvgStroke(nv)
+
+    -- 已选中家具金色高亮框
+    if b.selectedUid then
+        for _, it in ipairs(Map.layoutItems or {}) do
+            if it.uid == b.selectedUid then
+                local pulse = floor(170 + 80 * sin(self.t * 6))
+                nvgBeginPath(nv)
+                nvgRoundedRect(nv, OX + it.c * 8 * Z - 2, OY + it.r * 8 * Z - 2, it.w * 8 * Z + 4, it.h * 8 * Z + 4, 4)
+                nvgStrokeColor(nv, Pix.rgba(BUILD_SEL, pulse))
+                nvgStrokeWidth(nv, 2.5)
+                nvgStroke(nv)
+                break
+            end
+        end
+    end
+
+    -- 摆放 / 移动 虚影轮廓与半透明贴图预览
+    if b.placingType then
+        local def = Config.Find(Config.FURNITURE, b.placingType)
+        local gw, gh = Map.ItemFootprint(b.placingType, b.placingRot or 0)
+        local gx, gy = b.ghostC * 8, b.ghostR * 8
+        local tint = b.ghostValid and BUILD_OK or BUILD_BAD
+        W(gx, gy, gw * 8, gh * 8, tint, 95)
+        nvgBeginPath(nv)
+        nvgRoundedRect(nv, OX + gx * Z, OY + gy * Z, gw * 8 * Z, gh * 8 * Z, 3)
+        nvgStrokeColor(nv, Pix.rgba(tint, 230))
+        nvgStrokeWidth(nv, 2)
+        nvgStroke(nv)
+
+        if def then
+            local spName = (def.spriteV and (b.placingRot % 2 == 1)) and def.spriteV or def.sprite
+            local sh = max(gh * 8, 12)
+            DrawSpriteBox(spName, gx, gy + gh * 8 - sh, gw * 8, sh, false, 0.72)
+        end
+
+        local msg = b.ghostValid and "点「确认摆放」" or (b.ghostReason or "此处不可摆放")
+        Pix.TextOutline(nv, OX + (gx + gw * 4) * Z, OY + gy * Z - 14, msg, 12, b.ghostValid and C.green or C.red, "center")
+    end
+end
+
+function SceneView:DrawLighting(f)
+    local decor = State.ActiveDecor()
+    local x, y, w, h = OX, OY + MAP_TOP * Z, MAP_W * Z, (MAP_BOTTOM - MAP_TOP) * Z
+    local lampK
+    if World.phase == "night" then
+        local nf = min(1, World.nightT / max(0.1, Config.NIGHT_FADE_SEC))
+        local darkness = sin(nf * math.pi)
+        Pix.Rect(nv, x, y, w, h, C.night, floor(92 * darkness))
+        lampK = 0.60 + 0.40 * darkness
+    elseif World.phase == "closing" then
+        Pix.Rect(nv, x, y, w, h, C.night, 62)
+        lampK = 0.90
+    elseif f > 0.7 then
+        Pix.Rect(nv, x, y, w, h, C.dusk, floor(14 + 26 * (f - 0.7) / 0.3))
+        lampK = 0.55 + 0.45 * (f - 0.7) / 0.3
+    else
+        lampK = (decor.id == "midnight") and 0.45 or 0.32
+    end
+
+    local add = Pix.BeginAdditive(nv)
+    lampAlpha = floor((add and 76 or 42) * lampK)
+    local lampCol = (decor.id ~= "classic" and decor.bulb) or C.lamp
+
+    -- 后墙壁灯暖晕
+    Lamp(36, -3, 12, lampCol)
+    Lamp(68, -3, 12, lampCol)
+    Lamp(100, -3, 12, lampCol)
+
+    -- 玩家摆放的收银台 / 阅读桌 / 落地灯动态暖光晕
+    if Map.counter then
+        Lamp(Map.counter.c * 8 + Map.counter.w * 3, Map.counter.r * 8 - 4, 15, lampCol)
+    end
+    for i = 1, Map.SEAT_CAP, 2 do
+        local seat = Map.seats[i]
+        if seat then
+            Lamp(seat.table[1] * 8 + 6, seat.table[2] * 8 - 2, 13, lampCol)
+        end
+    end
+    for _, fl in ipairs(Map.floorLamps or {}) do
+        if Camera.IsVisible(fl.c * 8 - 14, fl.r * 8 - 14, 36, 36, 16) then
+            Lamp(fl.c * 8 + 4, fl.r * 8 - 8, 20, lampCol)
+        end
+    end
+    for _, sl in ipairs(Map.streetLamps) do
+        Lamp(sl[1] * 8 + 4, sl[2] * 8 - 18, lampK > 0.4 and 22 or 14, C.lamp)
+    end
+
+    if self.collectorFx.active then
+        local cf = self.collectorFx
+        local u = cf.t / cf.dur
+        local fade = (u < 0.2) and (u / 0.2) or max(0, 1 - (u - 0.2) / 0.8)
+        local cx, cy = cf.x, cf.y
+        W(cx - 5, cy - 52, 10, 56, C.gold, floor(80 * fade))
+        W(cx - 3, cy - 56, 6, 60, C.goldHi, floor(140 * fade))
+        W(cx - 1, cy - 60, 2, 64, C.white, floor(180 * fade))
+        Pix.Glow(nv, OX + cx * Z, OY + cy * Z, 22 * Z, C.gold, floor(130 * fade))
+    end
+    Pix.EndAdditive(nv)
 end
 
 function SceneView:DrawTapMark()
@@ -928,7 +1330,7 @@ end
 function SceneView:DrawParticles()
     for i = 1, MAX_PARTS do
         local p = self.parts[i]
-        if p.alive then
+        if p.alive and Camera.IsVisible(p.x - 4, p.y - 4, 8, 8, 16) then
             local a = p.life / p.max
             local x, y = p.x, p.y
             if p.kind == P_DUST then
@@ -936,25 +1338,18 @@ function SceneView:DrawParticles()
             elseif p.kind == P_COIN then
                 local spin = floor(self.t * 12 + i) % 2
                 W(x - (spin == 0 and 1 or 0.5), y - 1, spin == 0 and 2 or 1, 2, C.gold, floor(255 * min(1, a * 2)))
-                W(x - 0.5, y - 1, 0.5, 0.5, C.goldHi, floor(255 * min(1, a * 2)))
             elseif p.kind == P_SPARK then
                 local al = floor(255 * a)
                 W(x, y - 1, 1, 3, p.col, al)
                 W(x - 1, y, 3, 1, p.col, al)
             elseif p.kind == P_HEART then
-                local al = floor(255 * a)
-                W(x - 2, y, 2, 2, C.red, al)
-                W(x + 1, y, 2, 2, C.red, al)
-                W(x - 1, y + 1, 3, 2, C.red, al)
-                W(x, y + 3, 1, 1, C.red, al)
+                W(x - 2, y, 4, 3, C.red, floor(255 * a))
             elseif p.kind == P_STEAM then
-                local sz = (a > 0.5) and 2 or 1
-                W(x, y, sz, sz, p.col, floor(200 * a))
+                W(x, y, 1.5, 1.5, p.col, floor(200 * a))
             elseif p.kind == P_DROP then
                 W(x, y, 1, 1, p.col, floor(255 * min(1, a * 2)))
             elseif p.kind == P_PUFF then
-                local sz = (a > 0.5) and 3 or 2
-                W(x - sz / 2, y - sz / 2, sz, sz, p.col, floor(180 * a))
+                W(x - 1, y - 1, 2, 2, p.col, floor(180 * a))
             end
         end
     end
@@ -972,35 +1367,12 @@ function SceneView:DrawFloats()
     end
 end
 
--- ---------------------------------------------------------------- 光照
-function SceneView:DrawLighting(f)
-    local decor = State.ActiveDecor()
-    local x, y, w, h = OX, OY + MAP_TOP * Z, MAP_W * Z, (MAP_BOTTOM - MAP_TOP) * Z
-    local lampK
-    if World.phase ~= "open" then
-        Pix.Rect(nv, x, y, w, h, C.night, 80)
-        lampK = 1
-    elseif f > 0.7 then
-        Pix.Rect(nv, x, y, w, h, C.dusk, floor(14 + 40 * (f - 0.7) / 0.3))
-        lampK = 0.5 + 0.5 * (f - 0.7) / 0.3
-    else
-        lampK = (decor.id == "midnight") and 0.42 or 0.22
-    end
-    local add = Pix.BeginAdditive(nv)
-    lampAlpha = floor((add and 70 or 40) * lampK)
-    local lampCol = (decor.id ~= "classic" and decor.bulb) or C.lamp
-    Pix.Glow(nv, OX + 60 * Z, OY + 38 * Z, 16 * Z, lampCol, lampAlpha)
-    Pix.Glow(nv, OX + 60 * Z, OY + 54 * Z, 16 * Z, lampCol, lampAlpha)
-    Pix.Glow(nv, OX + 10 * Z, OY + 74 * Z, 14 * Z, lampCol, lampAlpha)
-    Pix.Glow(nv, OX + 70 * Z, OY + 72 * Z, 12 * Z, lampCol, lampAlpha)
-    if lampK > 0.4 then
-        for k = 0, 12, 2 do Lamp(3 + k * 6, MAP_TOP + 3, 5) end
-    end
-    Pix.EndAdditive(nv)
-end
-
--- ---------------------------------------------------------------- 主绘制
-function SceneView:PushActor(n, a, pal, isCust)
+-- ---------------------------------------------------------------------------
+-- 主绘制
+-- ---------------------------------------------------------------------------
+function SceneView:PushActor(n, a, pal, isCust, spriteKey)
+    if a.active == false then return n end
+    if not Camera.IsVisible(a.x * 8 - 8, a.y * 8 - 16, 16, 24, 16) then return n end
     local na = self.na + 1
     self.na = na
     local e = self.actorEntries[na]
@@ -1008,7 +1380,7 @@ function SceneView:PushActor(n, a, pal, isCust)
         e = { kind = "actor" }
         self.actorEntries[na] = e
     end
-    e.ref, e.pal, e.isCust = a, pal, isCust
+    e.ref, e.pal, e.isCust, e.spriteKey = a, pal, isCust, spriteKey
     e.y = a.y * 8 + 3 + ((isCust and a.state == "sit") and 0.5 or 0)
     e.ord = 1000 + na
     n = n + 1
@@ -1017,35 +1389,47 @@ function SceneView:PushActor(n, a, pal, isCust)
 end
 
 function SceneView:Render(nvg)
+    if self.furnVer ~= State.version then self:SyncFurnPool() end
     local l = self:GetAbsoluteLayout()
     nv = nvg
     Art.Tick(nvg)
-    -- 世界像素倍数：整数，保证 80×124 放得下
-    local z = floor(min(l.w / MAP_W, l.h / (MAP_BOTTOM - MAP_TOP)))
-    z = max(2, z)
-    Z = z
-    OX = floor(l.x + (l.w - MAP_W * z) / 2)
-    OY = floor(l.y + (l.h - (MAP_BOTTOM - MAP_TOP) * z) / 2) - MAP_TOP * z
-    self.ox, self.oy, self.z = OX, OY, z
+    Camera.SetViewport(l.x, l.y, l.w, l.h)
+    OX, OY, Z = Camera.Origin()
+    self.ox, self.oy, self.z = OX, OY, Z
     local f = DayFrac()
 
-    self:DrawBackdrop(l)
-    local bgArt = T("scene_bg", 0, MAP_TOP)
-    self:DrawWall(f, bgArt)
-    self:DrawFloor(f, bgArt)
-    self:DrawFrontWall(bgArt)
+    nvgSave(nvg)
+    nvgScissor(nvg, l.x, l.y, l.w, l.h)
 
-    -- 家具 + 人物按脚底 y 排序
+    self:DrawBackdrop(l)
+    self:DrawWall(f)
+    self:DrawFloor(f, l)
+    self:DrawSideWalls()
+    self:DrawFrontWall()
+
     local dl = self.dl
     local n = 0
-    for _, e in ipairs(self.furn) do
-        n = n + 1
-        dl[n] = e
+    for i = 1, self.furnN do
+        local e = self.furn[i]
+        if Camera.IsVisible(e.c * 8 - 8, e.r * 8 - 20, e.w * 8 + 16, e.h * 8 + 30, 16) then
+            n = n + 1
+            dl[n] = e
+        end
     end
     self.na = 0
-    n = self:PushActor(n, World.player, Sprites.PAL_PLAYER, false)
-    if State.HasClerk() then n = self:PushActor(n, self.clerkActor, Sprites.PAL_CLERK, false) end
+    n = self:PushActor(n, World.player, Sprites.PAL_PLAYER, false, "char_manager")
+    if World.cashier and World.cashier.active ~= false then
+        n = self:PushActor(n, World.cashier, Sprites.PAL_CLERK, false, "char_cashier")
+    end
+    if World.barista and World.barista.active ~= false then
+        n = self:PushActor(n, World.barista, Sprites.PAL_BARISTA, false, "char_barista")
+    end
     for _, cust in ipairs(World.customers) do n = self:PushActor(n, cust, cust.pal, true) end
+    if World.pedestrians then
+        for _, ped in ipairs(World.pedestrians) do
+            if ped.active then n = self:PushActor(n, ped, ped.pal, false) end
+        end
+    end
     for k = n + 1, #dl do dl[k] = nil end
     table.sort(dl, self.sortFn)
 
@@ -1053,37 +1437,68 @@ function SceneView:Render(nvg)
         local e = dl[k]
         local kind = e.kind
         if kind == "actor" then
-            self:DrawActor(e.ref, e.pal, e.isCust)
-        elseif kind == "shelf" then
-            self:DrawShelf(e.idx)
-        elseif kind == "counter" then
-            self:DrawCounter()
-        elseif kind == "bar" then
-            self:DrawBar()
-        elseif kind == "chair" then
-            self:DrawChair(e.idx)
-        elseif kind == "table" then
-            self:DrawTable(e.idx)
-        elseif kind == "plant" then
-            self:DrawPlant(e.idx)
+            self:DrawActor(e.ref, e.pal, e.isCust, e.spriteKey)
+        elseif kind == "layout" then
+            local it = e.ref
+            if it.type == "shelf" or it.type == "book_table" then
+                self:DrawShelfItem(it)
+            elseif it.type == "cabinet" then
+                self:DrawCabinetItem(it)
+            elseif it.type == "read_table" then
+                self:DrawReadTableItem(it)
+            elseif it.type == "counter" then
+                self:DrawCounterItem(it)
+            elseif it.type == "bar" then
+                self:DrawBarItem(it)
+            else
+                self:DrawDecorPropItem(it)
+            end
+        elseif kind == "streetLamp" then
+            self:DrawStreetLamp(e.idx)
+        elseif kind == "tree" then
+            self:DrawTree(e.idx)
         end
     end
 
     self:DrawLighting(f)
+    self:DrawLockedZones(l)
+    self:DrawBuildOverlay()
 
-    -- 店主手上的果汁（12×16 半像素）
     local p = World.player
-    if p.carry then
-        local dk = Config.DRINKS[p.carry]
+    if p and (p.carryBooks or 0) > 0 then
+        local bx = OX + floor((p.x * 8 - 2) * Z)
+        local by = OY + floor((p.y * 8 - 5) * Z)
+        for bk = 1, min(3, p.carryBooks) do
+            local sy = by - (bk - 1) * max(2, Z)
+            Pix.Rect(nv, bx, sy, 4 * Z, max(2, Z), C.ink)
+            Pix.Rect(nv, bx + 1, sy + 1, 3 * Z, max(1, Z - 2), bk % 2 == 0 and C.amber or C.blue)
+        end
+    end
+    local br = World.barista
+    if br and br.active ~= false and br.carry then
+        local dk = Config.DRINKS[br.carry]
         local hop = (floor(self.t * 3) % 2 == 0) and 0 or 1
-        Sprites.Cup(nv, OX + floor((p.x * 8 - 1.5) * Z), OY + floor((p.y * 8 - 17 - hop) * Z), Z / 4,
+        Sprites.Cup(nv, OX + floor((br.x * 8 - 1.5) * Z), OY + floor((br.y * 8 - 17 - hop) * Z), Z * 0.25,
             dk.color, 1)
     end
-    for _, cust in ipairs(World.customers) do self:DrawBubble(cust) end
-    self:DrawHintArrow()
+    for _, cust in ipairs(World.customers) do
+        if Camera.IsVisible(cust.x * 8 - 8, cust.y * 8 - 24, 16, 24, 16) then
+            self:DrawBubble(cust)
+        end
+    end
+    for _, tp in ipairs(World.tips) do
+        if tp.active then
+            local hop = (floor(self.t * 3) % 2 == 0) and 0 or 1
+            local bx, by = floor(tp.x * 8 - 5), floor(tp.y * 8 - 9 - hop)
+            W(bx, by, 10, 8, C.ink)
+            W(bx + 1, by + 1, 8, 6, C.goldHi)
+            Sprites.Icon(nv, "coin", OX + (bx + 2) * Z, OY + (by + 1) * Z, max(1, floor(Z * 0.5)))
+        end
+    end
     self:DrawTapMark()
     self:DrawParticles()
     self:DrawFloats()
+    nvgRestore(nvg)
 end
 
 return SceneView

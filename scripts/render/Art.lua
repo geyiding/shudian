@@ -130,6 +130,9 @@ end
 function Art.Draw(nvg, name, x, y, w, h, alpha, flipX, flipY)
     local e = Get(nvg, name)
     if not e then return false end
+    local d = e.density or 1
+    w = w or (e.w / d)
+    h = h or (e.h / d)
     x = AlignCoord(e, x)
     y = AlignCoord(e, y)
     if flipX or flipY then
@@ -172,20 +175,22 @@ function Art.Sub(nvg, name, sx, sy, sw, sh, dx, dy, dw, dh, alpha)
     return true
 end
 
--- 九宫格：无临时表分配（9 块展开 Blit）
+-- 九宫格：无临时表分配（9 块展开 Blit），支持 density 倍率
 function Art.Nine(nvg, name, x, y, w, h, alpha, srcH)
     local e = Get(nvg, name)
     if not e or not e.nine then return false end
     x, y, w, h = floor(x + 0.5), floor(y + 0.5), floor(w + 0.5), floor(h + 0.5)
     if w <= 0 or h <= 0 then return true end
+    local d = e.density or 1
     local th = srcH or e.h
     local l, t, r = e.nine[1], e.nine[2], e.nine[3]
     local b = e.nine[4] - (e.h - th)
     if b < 0 then b = 0 end
-    local kw = (l + r > 0) and (w / (l + r)) or 1
-    local kh = (t + b > 0) and (h / (t + b)) or 1
+    local lD, tD, rD, bD = l / d, t / d, r / d, b / d
+    local kw = (lD + rD > 0) and (w / (lD + rD)) or 1
+    local kh = (tD + bD > 0) and (h / (tD + bD)) or 1
     local k = min(1, kw, kh)
-    local L, T, R, B = floor(l * k), floor(t * k), floor(r * k), floor(b * k)
+    local L, T, R, B = floor(lD * k + 0.5), floor(tD * k + 0.5), floor(rD * k + 0.5), floor(bD * k + 0.5)
     local sw, sh = e.w - l - r, th - t - b
     local dw, dh = w - L - R, h - T - B
 
@@ -234,6 +239,28 @@ function Art.Icon(nvg, name, x, y, size)
     x, y = floor(x + 0.5), floor(y + 0.5)
     Blit(nvg, e, idx * size, 0, size, size, x, y, size, size, 1)
     return true
+end
+
+local ICON2_FALLBACK = {
+    ic_books = "books", ic_upgrade = "up", ic_box = "box", ic_orders = "book_open", ic_more = "gear",
+    ic_coin = "coin", ic_rep = "heart", ic_star = "star", ic_sun = "clock",
+    ic_shelf = "shelf", ic_seat = "chair", ic_juice = "cup", ic_speed = "bolt",
+    ic_sign = "sign", ic_clerk = "clerk", ic_cabinet = "star", ic_expand = "up", ic_report = "book_open",
+}
+
+function Art.Icon2(nvg, name, cx, cy, size, alpha)
+    if not Art.enabled or not nvg or not name then return false end
+    size = size or 24
+    if Art.Draw(nvg, name, cx - size * 0.5, cy - size * 0.5, size, size, alpha or 1) then
+        return true
+    end
+    local leg = ICON2_FALLBACK[name]
+    if leg then
+        local isz = (size <= 16) and 12 or ((size >= 30) and 36 or 24)
+        if not ICON_ATLAS[isz] then isz = 24 end
+        if Art.Icon(nvg, leg, cx - isz * 0.5, cy - isz * 0.5, isz) then return true end
+    end
+    return false
 end
 
 return Art
