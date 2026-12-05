@@ -67,7 +67,6 @@ CLAUDE.md
 /.codex
 /.opencode
 **/.pack-write-*
-/.cache/
 
 # 离线预览图输出（tests/preview.lua + art/render_preview.py）
 /build/
@@ -114,3 +113,4 @@ templates/
 tools/
 urhox-libs/
 # <<< TapTap Maker AI dev kit (local only) <<<
+/.cache/
