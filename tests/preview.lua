@@ -592,6 +592,124 @@ Step(0.30)
 Shot("69_v17_star_rating_modal")
 Hud.CloseModal()
 
+-- 70~73 V18 验收：单开/十连盲盒弹窗 + 十连开盒直出成果 + 设置跳过动画 + 每日书市商城
+Hud.OpenShop()
+Step(0.25)
+Shot("70_v18_shop_single_ten")
+Hud.CloseModal()
+
+State.data.coins = 2500
+H.Save.prefs.skipBoxAnim = true
+Hud.OpenBox(1, 10)
+Step(0.05)
+Shot("71_v18_boxfx_ten_pull")
+H.boxfx:Close()
+H.Save.prefs.skipBoxAnim = false
+
+Hud.OpenSettings()
+Step(0.20)
+Shot("72_v18_settings_skip")
+Hud.CloseModal()
+
+State.EnsureMall()
+Hud.OpenMall()
+Step(0.25)
+Shot("73_v18_daily_mall")
+Hud.CloseModal()
+
+-- 74~76 V19 验收：款式E木匣外包装 + 客流控制台 + 随机事件弹窗
+State.Load(nil)
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+State.data.coins = 3600
+State.data.rep = 38
+State.data.day = 2
+State.InvAdd("1:4", 1)
+State.InvAdd("4:3", 1)
+State.InvAdd("6:3", 1)
+State.InvAdd("9:3", 1)
+State.FillShelf(1, 4, true)
+World.phase = "open"
+
+H.Save.prefs.skipBoxAnim = false
+H.boxfx:Play(1, { "4:3" }, nil, false)
+Step(1.65)
+Shot("74_v19_wrap_e_box")
+H.boxfx:Close()
+
+State.StartCampaign("flyer")
+Hud.OpenUpgrade(4)
+Step(0.25)
+Shot("75_v19_ops_traffic")
+Hud.CloseModal()
+
+local Events = require("game/Events")
+Events.Push({ kind = "overdue", key = "1:4", who = "林同学", shelfId = 1, slot = 1, basePrice = 55 })
+Hud.OpenEvent()
+Step(0.25)
+Shot("76_v19_event_modal")
+Hud.CloseModal()
+
+-- 77~81 V20 验收：门口活动立牌 / 典藏展柜孤本弹窗 / 精简书架(无外借条) / 套系羁绊 / 双轨里程碑
+State.Load(nil)
+State.data.coins = 5000
+State.data.rep = 45
+State.data.openedOnce = true
+State.data.tutorialStep = 3
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+assert(State.PlaceNewFurniture("cabinet", 8, 14, 0))
+State.InvAdd("1:6", 1)
+State.InvAdd("6:6", 1)
+State.PlaceInCabinet("1:6", 1)
+State.PlaceInCabinet("6:6", 1)
+State.StartCampaign("reading")
+World.phase = "open"
+Step(0.30)
+Shot("77_v20_promo_stand")
+
+Hud.OpenCabinet(1)
+Step(0.25)
+Shot("78_v20_cabinet_modal")
+Hud.CloseModal()
+
+State.InvAdd("1:3", 1)
+State.InvAdd("2:3", 1)
+State.InvAdd("3:2", 1)
+State.InvAdd("4:3", 1)
+State.FillShelf(1, 4, true)
+local rk20 = State.TakeForCustomer(1, 1, false)
+State.RentBook(rk20, 2, "林同学", 1, 1)
+local sk20 = State.TakeForCustomer(1, 2, false)
+State.SellBook(sk20, 0, false, "老王", 1, 2)
+Hud.OpenShelf(1)
+ClickModal("slot", 3)
+Step(0.20)
+Shot("79_v20_shelf_clean")
+Hud.CloseModal()
+
+for _, id in ipairs({ 1, 6, 7, 105, 119, 120, 121 }) do
+    State.data.collection[State.MakeKey(id, 6)] = true
+end
+for tid = 1, 18 do
+    State.data.collection[State.MakeKey(tid, 3)] = true
+end
+State.Touch()
+Hud.OpenBooks()
+ClickModal("tab", 3)
+ClickModal("compMode", 2)
+Step(0.20)
+Shot("80_v20_bonds_tab")
+
+ClickModal("compMode", 3)
+Step(0.20)
+Shot("81_v20_milestones_tab")
+Hud.CloseModal()
+
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))
 f:close()

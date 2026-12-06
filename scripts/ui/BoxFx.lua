@@ -13,6 +13,7 @@ local Audio = require("game/Audio")
 local Pix = require("render/Pix")
 local Sprites = require("render/Sprites")
 local Art = require("render/Art")
+local Theme = require("ui/Theme")
 
 local floor, sin, cos, random, max, min, pi = math.floor, math.sin, math.cos, math.random, math.max, math.min, math.pi
 local C = Pix.C
@@ -47,6 +48,15 @@ local function EaseOutBack(u)
     return 1 + c3 * x * x * x + c1 * x * x
 end
 
+local MAX_CARDS = 10
+local function TruncTitle(s)
+    if type(s) ~= "string" then return "" end
+    local len = utf8 and utf8.len and utf8.len(s)
+    if not len or len <= 5 then return s end
+    local cut = utf8.offset(s, 5)
+    return cut and (string.sub(s, 1, cut - 1) .. "…") or s
+end
+
 function BoxFx:Init(props)
     props = props or {}
     props.onClick = function(widget, event) widget:HandleClick(event.x, event.y) end
@@ -56,6 +66,9 @@ function BoxFx:Init(props)
     self.t = 0
     self.phaseT = 0
     self.boxId = 1
+    self.count = 1
+    self.pullCount = 1
+    self.instantSkip = false
     self.bestQ = 1
     self.chargeDur = T_CHARGE_BASE
     self.omenChain = { 1, 1, 1 }
@@ -71,17 +84,20 @@ function BoxFx:Init(props)
     self.showcase_ = nil
     self.onCollect = nil
     self.onAgain = nil
-    self.againStr = "再开一盒"
+    self.againStr = "再来一发"
+    self.againCost = 20
 
     self.cards = {}
-    for i = 1, 3 do
+    self.sortBuf = {}
+    for i = 1, MAX_CARDS do
         self.cards[i] = {
             key = nil, q = 1, isNew = false,
             revealed = false, tearing = false, tearT = 0, fxT = 0,
             shownInShowcase = false,
-            nameTxt = "", priceTxt = "¥0",
+            nameTxt = "", shortName = "", priceTxt = "¥0",
             opt = { yaw = 0, t = 0, glow = 1, signProg = 1 },
         }
+        self.sortBuf[i] = { key = nil, isNew = false, q = 1, title = nil, origIdx = i }
     end
     self.parts = {}
     for i = 1, MAX_P do
@@ -130,7 +146,7 @@ function BoxFx:TriggerCabinet(key)
     end
 end
 
-function BoxFx:Play(boxId, results, forceOmen)
+function BoxFx:Play(boxId, results, forceOmen, instantSkip)
     self.boxId = boxId or 1
     self.active = true
     self.phase = "charge"
@@ -144,36 +160,72 @@ function BoxFx:Play(boxId, results, forceOmen)
     self.flashA = 0
     for i = 1, MAX_P do self.parts[i].alive = false end
 
+    local n = min(MAX_CARDS, max(1, #(results or {})))
+    self.count = n
+    self.pullCount = (n >= 10) and 10 or 1
+    self.instantSkip = (instantSkip == true)
+
     -- 填充并按品质从低到高排序（把最好的留到最后揭晓）
-    local list = {}
-    for i = 1, 3 do
+    local list = self.sortBuf
+    for i = 1, n do
         local r = results[i] or results[1]
         local t, q = State.BookInfo(r.key)
-        list[i] = { key = r.key, isNew = r.isNew or false, q = q and q.id or 1, title = t, origIdx = i }
+        local sb = list[i]
+        sb.key, sb.isNew, sb.q, sb.title, sb.origIdx = r.key, r.isNew or false, q and q.id or 1, t, i
     end
-    table.sort(list, function(a, b)
-        if a.q ~= b.q then return a.q < b.q end
-        return a.origIdx < b.origIdx
-    end)
+    -- 手动简单插入排序 1..n（table.sort 会排序整个阵列，手写排序仅排前 n 项）
+    for i = 2, n do
+        local curItem = list[i]
+        local j = i - 1
+        while j >= 1 and (list[j].q > curItem.q or (list[j].q == curItem.q and list[j].origIdx > curItem.origIdx)) do
+            list[j + 1] = list[j]
+            j = j - 1
+        end
+        list[j + 1] = curItem
+    end
 
     local bestQ = 1
-    for i = 1, 3 do
+    for i = 1, n do
         local src = list[i]
         local c = self.cards[i]
         c.key = src.key
         c.q = src.q
         c.isNew = src.isNew
-        c.revealed = false
+        c.revealed = self.instantSkip
         c.tearing = false
         c.tearT = 0
-        c.fxT = 0
-        c.shownInShowcase = false
+        c.fxT = self.instantSkip and 1.0 or 0
+        c.shownInShowcase = self.instantSkip
         c.nameTxt = src.title and src.title.name or "神秘书"
+        c.shortName = TruncTitle(c.nameTxt)
         c.priceTxt = "¥" .. Pix.NumComma(State.BookPrice(src.key))
-        c.opt.yaw, c.opt.t, c.opt.glow, c.opt.signProg = 0, 0, 1, 0
+        c.opt.yaw, c.opt.t, c.opt.glow, c.opt.signProg = 0, 0, 1, self.instantSkip and 1 or 0
         if src.q > bestQ then bestQ = src.q end
     end
     self.bestQ = bestQ
+
+    local box = Config.Find(Config.BOXES, self.boxId)
+    if self.pullCount == 10 then
+        self.againCost = box and (box.cost10 or box.cost * 10) or 180
+        self.againStr = "十连再来 ¥" .. self.againCost
+    else
+        self.againCost = box and box.cost or 20
+        self.againStr = "再来一发 ¥" .. self.againCost
+    end
+
+    local bname = Sprites.BOX_ART[boxId] or Sprites.BOX_ART[1]
+    Art.Warm(bname)
+    Art.Warm("pedestal")
+    Art.Warm("book_wrap")
+
+    if self.instantSkip then
+        self.phase = "done"
+        self.done = true
+        self.curReveal = n + 1
+        Audio.Play(bestQ >= 5 and "showcase" or "ding", 0.75)
+        self:Show()
+        return
+    end
 
     -- ①′ 升级预兆（仅 Q >= 5 时 25% 概率多级跳光，纯演出不改变 results）
     self.omenIdx = 1
@@ -191,13 +243,6 @@ function BoxFx:Play(boxId, results, forceOmen)
     end
     self.chargeDur = T_CHARGE_BASE + (self.omenCount - 1) * T_OMEN_STEP
 
-    local box = Config.Find(Config.BOXES, self.boxId)
-    self.againStr = box and ("再开一盒 ¥" .. box.cost) or "再开一盒"
-
-    local bname = Sprites.BOX_ART[boxId] or Sprites.BOX_ART[1]
-    Art.Warm(bname)
-    Art.Warm("pedestal")
-    Art.Warm("book_wrap")
     Audio.Play("box_charge", 0.75)
     self:Show()
 end
@@ -264,10 +309,11 @@ function BoxFx:FinishCardReveal(idx)
 end
 
 function BoxFx:AdvanceReveal()
-    while self.curReveal <= 3 and self.cards[self.curReveal].revealed do
+    local n = self.count or 1
+    while self.curReveal <= n and self.cards[self.curReveal].revealed do
         self.curReveal = self.curReveal + 1
     end
-    if self.curReveal > 3 then
+    if self.curReveal > n then
         self.phase = "done"
         self.phaseT = 0
         self.done = true
@@ -278,7 +324,8 @@ end
 
 function BoxFx:SkipToDone()
     if self.showcase_ and self.showcase_:IsActive() then return end
-    for i = 1, 3 do
+    local n = self.count or 1
+    for i = 1, n do
         local c = self.cards[i]
         c.tearing = false
         c.revealed = true
@@ -286,7 +333,7 @@ function BoxFx:SkipToDone()
         c.opt.yaw = 0
         c.opt.signProg = 1
     end
-    self.curReveal = 4
+    self.curReveal = n + 1
     self.phase = "done"
     self.done = true
     self.phaseT = 0
@@ -302,6 +349,8 @@ function BoxFx:Tick(dt)
     if self.flashA > 0 then self.flashA = max(0, self.flashA - 420 * dt) end
     if self.shakeT > 0 then self.shakeT = max(0, self.shakeT - dt) end
 
+    local n = self.count or 1
+    local isBatch = n > 3
     if self.phase == "charge" then
         if self.omenCount > 1 and self.phaseT >= T_CHARGE_BASE * 0.45 then
             local stepSpan = (self.chargeDur - T_CHARGE_BASE * 0.45) / self.omenCount
@@ -324,24 +373,27 @@ function BoxFx:Tick(dt)
             self.phase = "reveal"
             self.phaseT = 0
             self.curReveal = 1
-            self.waitRevealT = T_WAIT_REVEAL * 0.6
+            self.waitRevealT = (isBatch and 0.08 or T_WAIT_REVEAL) * 0.6
         end
     elseif self.phase == "reveal" then
-        if self.curReveal <= 3 then
+        local waitLim = isBatch and 0.08 or T_WAIT_REVEAL
+        local tearLim = isBatch and 0.14 or T_TEAR
+        if self.curReveal <= n then
             local c = self.cards[self.curReveal]
             if not c.revealed and not c.tearing then
                 self.waitRevealT = self.waitRevealT + dt
-                if self.waitRevealT >= T_WAIT_REVEAL then
+                if self.waitRevealT >= waitLim then
                     self:StartCardReveal(self.curReveal)
                 end
             elseif c.tearing then
                 c.tearT = c.tearT + dt
-                if c.tearT >= T_TEAR then
+                if c.tearT >= tearLim then
                     self:FinishCardReveal(self.curReveal)
                 end
             elseif c.revealed then
                 c.fxT = c.fxT + dt
-                if c.fxT >= (REVEAL_DUR[c.q] or 0.5) then
+                local fxLim = isBatch and 0.18 or (REVEAL_DUR[c.q] or 0.5)
+                if c.fxT >= fxLim then
                     self:AdvanceReveal()
                 end
             end
@@ -350,7 +402,7 @@ function BoxFx:Tick(dt)
         end
     end
 
-    for i = 1, 3 do
+    for i = 1, n do
         local c = self.cards[i]
         c.opt.t = self.t
         if c.revealed then
@@ -430,13 +482,14 @@ function BoxFx:HandleClick(x, y)
             if fn then fn() end
         elseif aga.w > 0 and x >= aga.x and x <= aga.x + aga.w and y >= aga.y and y <= aga.y + aga.h then
             local box = Config.Find(Config.BOXES, self.boxId)
-            if box and State.BoxUnlocked(box.id) and State.data.coins >= box.cost then
+            local need = (self.pullCount == 10) and (box and (box.cost10 or box.cost * 10) or 180) or (box and box.cost or 20)
+            if box and State.BoxUnlocked(box.id) and State.data.coins >= need then
                 Audio.Play("click", 0.65)
-                if self.onAgain then self.onAgain(self.boxId) end
+                if self.onAgain then self.onAgain(self.boxId, self.pullCount) end
             end
         elseif cab.w > 0 and x >= cab.x and x <= cab.x + cab.w and y >= cab.y and y <= cab.y + cab.h then
-            for i = 3, 1, -1 do
-                if self.cards[i].q >= Config.Q_HARD and State.HasFreeCabinet() then
+            for i = (self.count or 1), 1, -1 do
+                if self.cards[i].q >= Config.Q_RARE and State.HasFreeCabinet() then
                     self:TriggerCabinet(self.cards[i].key)
                     break
                 end
@@ -528,74 +581,118 @@ function BoxFx:Render(nvg)
             Pix.UiText(nvg, cx, cy + 120 * k, "点击立刻开盒", 14, C.cream, "center", OPT_HINT)
         end
     else
-        -- 展台 + 三本书（fly / reveal / done）
+        -- 展台 + 卡片（支持 单抽 1 本大特写 / 十连 2×5 陈列 / 兼容 3 本）
+        local n = self.count or 1
+        local isBatch = n > 3
         local pedW, pedH = 336 * scX, 42 * scY
         local pedX, pedY = cx - pedW * 0.5 + sx, l.y + 422 * scY + sy
-        if not Art.Draw(nvg, "pedestal", pedX, pedY, pedW, pedH) then
-            if nvgRoundedRect then
-                nvgBeginPath(nvg)
-                nvgRoundedRect(nvg, pedX, pedY + 8, pedW, pedH - 8, 8)
-                nvgFillColor(nvg, Pix.rgba(PLINTH_WOOD, 255))
-                nvgFill(nvg)
-                nvgBeginPath(nvg)
-                nvgRoundedRect(nvg, pedX + 4, pedY, pedW - 8, 12, 4)
-                nvgFillColor(nvg, Pix.rgba(PLINTH_TOP, 255))
-                nvgFill(nvg)
-                Pix.RectF(nvg, pedX + 10, pedY + 14, pedW - 20, 2, C.gold, 200)
-            else
-                Pix.RectF(nvg, pedX, pedY, pedW, pedH, PLINTH_WOOD)
+        if isBatch then
+            -- 十连顶部标题与双层陈列木架横板
+            Pix.UiText(nvg, cx, l.y + 88 * scY, "十连开盒成果", floor(18 * k), C.goldHi, "center", OPT_BTN)
+            local shelfW = 338 * scX
+            local sxShelf = cx - shelfW * 0.5 + sx
+            for rowIdx = 0, 1 do
+                local syShelf = l.y + (206 + rowIdx * 138) * scY + sy
+                Pix.RectF(nvg, sxShelf, syShelf + 5, shelfW, 7 * k, PLINTH_WOOD, 235)
+                Pix.RectF(nvg, sxShelf + 4, syShelf, shelfW - 8, 5 * k, PLINTH_TOP, 245)
+            end
+        else
+            if not Art.Draw(nvg, "pedestal", pedX, pedY, pedW, pedH) then
+                if nvgRoundedRect then
+                    nvgBeginPath(nvg)
+                    nvgRoundedRect(nvg, pedX, pedY + 8, pedW, pedH - 8, 8)
+                    nvgFillColor(nvg, Pix.rgba(PLINTH_WOOD, 255))
+                    nvgFill(nvg)
+                    nvgBeginPath(nvg)
+                    nvgRoundedRect(nvg, pedX + 4, pedY, pedW - 8, 12, 4)
+                    nvgFillColor(nvg, Pix.rgba(PLINTH_TOP, 255))
+                    nvgFill(nvg)
+                    Pix.RectF(nvg, pedX + 10, pedY + 14, pedW - 20, 2, C.gold, 200)
+                else
+                    Pix.RectF(nvg, pedX, pedY, pedW, pedH, PLINTH_WOOD)
+                end
             end
         end
 
-        local bw, bh = 86 * k, 114 * k
-        local gap = 22 * k
-        local totalW = 3 * bw + 2 * gap
-        local bx0 = cx - totalW * 0.5 + sx
-        local bookTopY = pedY - bh - 4 * scY
+        local bw, bh, gapX, totalW, bx0, bookTopY
+        if n == 1 then
+            bw, bh = 114 * k, 152 * k
+            bx0 = cx - bw * 0.5 + sx
+            bookTopY = pedY - bh - 4 * scY
+        elseif isBatch then
+            bw, bh = 58 * k, 77 * k
+            gapX = 8 * k
+            totalW = 5 * bw + 4 * gapX
+            bx0 = cx - totalW * 0.5 + sx
+            bookTopY = l.y + 128 * scY + sy
+        else
+            bw, bh = 86 * k, 114 * k
+            gapX = 22 * k
+            totalW = n * bw + (n - 1) * gapX
+            bx0 = cx - totalW * 0.5 + sx
+            bookTopY = pedY - bh - 4 * scY
+        end
 
-        for i = 1, 3 do
+        local tearLim = isBatch and 0.14 or T_TEAR
+        for i = 1, n do
             local c = self.cards[i]
-            local x = bx0 + (i - 1) * (bw + gap)
-            local y = bookTopY
+            local x, y
+            if n == 1 then
+                x, y = bx0, bookTopY
+            elseif isBatch then
+                local row = (i - 1) // 5
+                local col = (i - 1) % 5
+                x = bx0 + col * (bw + gapX)
+                y = bookTopY + row * 138 * scY
+            else
+                x = bx0 + (i - 1) * (bw + gapX)
+                y = bookTopY
+            end
+
             if self.phase == "fly" then
                 local fu = EaseOutBack(min(1, self.phaseT / T_FLY))
                 x = cx - bw * 0.5 + (x - (cx - bw * 0.5)) * fu
-                y = cy - bh * 0.5 + (bookTopY - (cy - bh * 0.5)) * fu - sin(min(1, self.phaseT / T_FLY) * pi) * 40 * k
+                y = cy - bh * 0.5 + (y - (cy - bh * 0.5)) * fu - sin(min(1, self.phaseT / T_FLY) * pi) * 40 * k
                 Sprites.BookWrap(nvg, x, y, bw, bh, 0)
             elseif not c.revealed then
                 Sprites.Book3D(nvg, c.key, x, y, bw, bh, c.opt)
                 if c.tearing then
-                    Sprites.BookWrap(nvg, x - 3, y - 3, bw + 6, bh + 6, c.tearT / T_TEAR)
+                    Sprites.BookWrap(nvg, x - 3, y - 3, bw + 6, bh + 6, c.tearT / tearLim)
                 else
                     Sprites.BookWrap(nvg, x - 3, y - 3, bw + 6, bh + 6, 0)
                 end
             else
-                -- 精装阶梯追加：垂直光柱 + 后方 10 道旋转放射光
                 local qCol = (c.q >= 6) and Pix.Rainbow(self.t * 0.5) or (Pix.Q[c.q] or C.cream)
-                if c.q >= 3 then
-                    Pix.BeginAdditive(nvg)
-                    Pix.RectF(nvg, x + bw * 0.12, y - 56 * k, bw * 0.76, bh + 56 * k, qCol, (c.q >= 4) and 28 or 18)
-                    Pix.RectF(nvg, x + bw * 0.24, y - 42 * k, bw * 0.52, bh + 42 * k, qCol, (c.q >= 4) and 34 or 20)
-                    Pix.EndAdditive(nvg)
-                end
-                if c.q >= 4 then
-                    nvgSave(nvg)
-                    nvgTranslate(nvg, x + bw * 0.5, y + bh * 0.5)
-                    Pix.BeginAdditive(nvg)
-                    for r = 1, 10 do
-                        local a0 = self.t * 0.5 + r * (pi * 2 / 10)
-                        local a1 = a0 + 0.12
-                        Pix.Tri(nvg, 0, 0, cos(a0) * 90 * k, sin(a0) * 90 * k, cos(a1) * 90 * k, sin(a1) * 90 * k, qCol, 42)
+                if isBatch then
+                    if c.q >= 2 then
+                        Theme.BookAura(nvg, x, y, bw, bh, c.q, 1)
                     end
-                    Pix.EndAdditive(nvg)
-                    nvgRestore(nvg)
+                else
+                    if c.q >= 3 then
+                        Pix.BeginAdditive(nvg)
+                        Pix.RectF(nvg, x + bw * 0.12, y - 56 * k, bw * 0.76, bh + 56 * k, qCol, (c.q >= 4) and 28 or 18)
+                        Pix.RectF(nvg, x + bw * 0.24, y - 42 * k, bw * 0.52, bh + 42 * k, qCol, (c.q >= 4) and 34 or 20)
+                        Pix.EndAdditive(nvg)
+                    end
+                    if c.q >= 4 then
+                        nvgSave(nvg)
+                        nvgTranslate(nvg, x + bw * 0.5, y + bh * 0.5)
+                        Pix.BeginAdditive(nvg)
+                        for r = 1, 10 do
+                            local a0 = self.t * 0.5 + r * (pi * 2 / 10)
+                            local a1 = a0 + 0.12
+                            Pix.Tri(nvg, 0, 0, cos(a0) * 90 * k, sin(a0) * 90 * k, cos(a1) * 90 * k, sin(a1) * 90 * k, qCol, 42)
+                        end
+                        Pix.EndAdditive(nvg)
+                        nvgRestore(nvg)
+                    end
                 end
 
                 Sprites.Book3D(nvg, c.key, x, y, bw, bh, c.opt)
 
-                -- 右上 NEW 角标（用品质色，不用红色）
                 if c.isNew then
-                    local nw, nh = 30 * k, 15 * k
+                    local nw = isBatch and (24 * k) or (30 * k)
+                    local nh = isBatch and (12 * k) or (15 * k)
                     local nx, ny = x + bw - nw * 0.65, y - nh * 0.35
                     if nvgRoundedRect then
                         nvgBeginPath(nvg)
@@ -603,39 +700,43 @@ function BoxFx:Render(nvg)
                         nvgFillColor(nvg, Pix.rgba(qCol, 245))
                         nvgFill(nvg)
                     end
-                    Pix.UiText(nvg, nx + nw * 0.5, ny + 1 * k, "NEW", floor(10 * k), C.ink, "center", OPT_NEW)
+                    Pix.UiText(nvg, nx + nw * 0.5, ny + (isBatch and 0.5 or 1) * k, "NEW", floor((isBatch and 8.5 or 10) * k), C.ink, "center", OPT_NEW)
                 end
 
-                -- 书下方奶油色小价签（不压书封：第一行书名 14px，第二行 ¥售价 品质色）
-                local tagY = pedY + pedH + 6 * scY
-                local tagW = bw + 10 * k
-                local tagX = x - 5 * k
-                local tagH = 42 * k
+                local tagY = isBatch and (y + bh + 10 * scY) or (pedY + pedH + 6 * scY)
+                local tagW = (n == 1) and (152 * k) or (isBatch and (bw + 4 * k) or (bw + 10 * k))
+                local tagX = x + (bw - tagW) * 0.5
+                local tagH = isBatch and (31 * k) or (42 * k)
                 if nvgRoundedRect then
                     nvgBeginPath(nvg)
-                    nvgRoundedRect(nvg, tagX, tagY + 2, tagW, tagH, 8)
+                    nvgRoundedRect(nvg, tagX, tagY + 2, tagW, tagH, isBatch and 6 or 8)
                     nvgFillColor(nvg, Pix.rgba(TAG_SHADOW, 120))
                     nvgFill(nvg)
                     nvgBeginPath(nvg)
-                    nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, 8)
+                    nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, isBatch and 6 or 8)
                     nvgFillColor(nvg, Pix.rgba(TAG_BG, 248))
                     nvgFill(nvg)
                 else
                     Pix.RectF(nvg, tagX, tagY, tagW, tagH, TAG_BG, 248)
                 end
-                Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 5 * k, c.nameTxt, floor(14 * k), C.textDk, "center", OPT_TAG_TITLE)
-                Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 23 * k, c.priceTxt, floor(13 * k),
-                    (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
+                if isBatch then
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 3 * k, c.shortName, floor(10 * k), C.textDk, "center", OPT_TAG_TITLE)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 16 * k, c.priceTxt, floor(10 * k),
+                        (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
+                else
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 5 * k, c.nameTxt, floor(14 * k), C.textDk, "center", OPT_TAG_TITLE)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 23 * k, c.priceTxt, floor(13 * k),
+                        (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
+                end
             end
         end
 
         if self.phase == "reveal" then
             Pix.UiText(nvg, cx, pedY + pedH + 66 * scY, "点击拆开或跳过", 14, C.cream, "center", OPT_HINT)
         elseif self.phase == "done" then
-            -- 底部按钮：收下 / 再开一盒 / 放进展柜（如有签名以上且展柜有空位）
-            local hasHigh = self.bestQ >= Config.Q_HARD and State.CabinetsUnlocked() and State.HasFreeCabinet()
+            local hasHigh = self.bestQ >= Config.Q_RARE and State.CabinetsUnlocked() and State.HasFreeCabinet()
             local box = Config.Find(Config.BOXES, self.boxId)
-            local canAgain = box and State.BoxUnlocked(box.id) and State.data.coins >= box.cost
+            local canAgain = box and State.BoxUnlocked(box.id) and State.data.coins >= (self.againCost or box.cost)
             local by = l.y + l.h - 102 * scY
             local bhBtn = 44 * scY
             local rowW = l.w - 36 * scX

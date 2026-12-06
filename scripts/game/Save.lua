@@ -20,7 +20,7 @@ Save.FILE = "save.json"
 Save.PREFS_FILE = "prefs.json"
 local K_HAS, K_META, K_BODY = "shudian_has_save", "shudian_save_meta", "shudian_save_body"
 
-Save.prefs = { music = true, sfx = true }
+Save.prefs = { music = true, sfx = true, skipBoxAnim = false }
 Save.localAt = nil          -- 最近一次本地保存成功的时间（os.time）
 Save.localFail = false
 Save.cloudAt = nil
@@ -88,12 +88,17 @@ function Save.LoadPrefs()
     if p then
         Save.prefs.music = p.music ~= false
         Save.prefs.sfx = p.sfx ~= false
+        Save.prefs.skipBoxAnim = p.skipBoxAnim == true
     end
     return Save.prefs
 end
 
 function Save.SavePrefs()
-    return WriteJson(Save.PREFS_FILE, { music = Save.prefs.music, sfx = Save.prefs.sfx })
+    return WriteJson(Save.PREFS_FILE, {
+        music = Save.prefs.music,
+        sfx = Save.prefs.sfx,
+        skipBoxAnim = Save.prefs.skipBoxAnim == true,
+    })
 end
 
 -- ---------------------------------------------------------------- 本地

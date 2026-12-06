@@ -523,6 +523,10 @@ function SceneView:HandleTap(x, y)
         end
     end
     if World.TapServiceAt and World.TapServiceAt(wx, wy) then return end
+    if State.ActiveCampaign and State.ActiveCampaign() and wx >= 91 and wx <= 107 and wy >= 195 and wy <= 216 then
+        if World.cb and World.cb.onOpenOps then World.cb.onOpenOps() end
+        return
+    end
     local c, r = floor(wx / 8), floor(wy / 8)
     local fy = wy / 8 - r
     local kBelow = Map.Kind(c, r + 1)
@@ -804,6 +808,10 @@ function SceneView:DrawFloor(f, l)
     end
 end
 
+local OPT_STANDEE = { bold = true, alpha = 245 }
+local COL_STAND_FRAME = { 178, 118, 62 }
+local COL_STAND_SLATE = { 42, 46, 52 }
+
 function SceneView:DrawFrontWall()
     local st = Map.StageBounds(State.ShopStage())
     local lw = max(0, 64 - st.x0)
@@ -832,6 +840,18 @@ function SceneView:DrawFrontWall()
     Hp(144, 376, 1, 2, C.ink)
     Hp(142 + swing, 378, 5, 4, C.ink)
     Hp(143 + swing, 379, 3, 2, C.gold)
+
+    -- 门口活动立牌（开启任意推广活动时自动立于店门右侧石板路开阔处）
+    local camp = State.ActiveCampaign and State.ActiveCampaign()
+    if camp then
+        ContactShadow(93.0, 211.0, 12.2, 2.8, 74)
+        if not DrawSpriteBox("promo_stand", 92.5, 197.5, 13.0, 16.2) then
+            W(93.0, 198.5, 11.5, 13.5, COL_STAND_FRAME)
+            W(94.0, 199.5, 9.5, 10.5, COL_STAND_SLATE)
+        end
+        Pix.UiText(nv, OX + 99.4 * Z, OY + 202.2 * Z, camp.short or "特惠", 5.0, C.cream, "center", OPT_STANDEE)
+        Pix.UiText(nv, OX + 99.4 * Z, OY + 205.2 * Z, camp.badge or "+30%", 5.6, C.goldHi, "center", OPT_STANDEE)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -958,23 +978,29 @@ function SceneView:DrawCabinetItem(it)
         W(x0 + 1, y0 - 9, it.w * 8 - 2, 10, CAB_GLASS, 190)
         W(x0 + 1, y0 + 1, it.w * 8 - 2, 6, C.wood3)
     end
-    local key = State.data.cabinets and State.data.cabinets[i]
-    if key and key ~= "" then
-        local title, quality = State.BookInfo(key)
-        if title then
-            local g = Config.GENRES[title.genre].color
-            local qc = Pix.Q[quality.id] or C.gold
-            local cx = x0 + it.w * 4
-            local bx, by = cx * 2 - 4, (sy + 8) * 2
-            Hp(bx - 1, by + 1, 10, 12, C.ink, 90)
-            Hp(bx, by, 9, 11, C.ink)
-            Hp(bx + 1, by + 1, 7, 9, g)
-            Hp(bx + 1, by + 1, 2, 9, C.cream, 180)
-            Hp(bx + 4, by + 3, 3, 3, qc)
-            if floor(self.t * 3 + i) % 3 == 0 then
-                W(cx + 2, sy + 7, 1, 1, C.goldHi)
+    local cap = State.CabinetCapacity and State.CabinetCapacity() or 2
+    local hasRare = false
+    for s = 1, cap do
+        local key = State.CabinetSlot(i, s)
+        if key and key ~= "" then
+            local title, quality = State.BookInfo(key)
+            if title then
+                hasRare = true
+                local g = Config.GENRES[title.genre].color
+                local qc = (quality and Pix.Q[quality.id]) or C.goldHi
+                local row = (s <= 4) and 0 or 1
+                local col = (s - 1) % 4
+                local bx = (x0 + 3.2 + col * 2.5) * 2
+                local by = (sy + 6.0 + row * 4.5) * 2
+                Hp(bx - 1, by + 1, 5, 7, C.ink, 90)
+                Hp(bx, by, 4, 6, C.ink)
+                Hp(bx + 1, by + 1, 2, 4, g)
+                Hp(bx + 1, by + 1, 2, 1, qc)
             end
         end
+    end
+    if hasRare and floor(self.t * 3 + i) % 3 == 0 then
+        W(x0 + 7.5 + (floor(self.t * 2 + i) % 3) * 1.5, sy + 5.5, 1, 1, C.goldHi)
     end
 end
 

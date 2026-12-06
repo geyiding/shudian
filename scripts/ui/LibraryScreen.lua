@@ -42,6 +42,7 @@ local FILTER_NAMES = { "全部", "在架", "在库", "借出中", "已售" }
 local LOG_IDS      = { "all", "rent", "return", "sell" }
 local LOG_NAMES    = { "全部", "借出中", "已归还", "已售出" }
 local GENRE_CHIPS  = { "全", "小说", "漫画", "科普", "历史", "诗歌" }
+local COMP_MODES   = { "图鉴", "套系", "里程碑" }
 local SHELF_VIEW_TXT = {}
 for i = 1, State.SHELF_COUNT do
     SHELF_VIEW_TXT[i] = "看书架" .. i
@@ -207,10 +208,8 @@ local function RefreshComp(genre)
     end
     local bn = State.Bonuses()
     if genre == 0 then
-        compView.setTxt = "已收 " .. bn.collected .. "/" .. bn.totalEntries .. " · " .. bn.milestoneDesc
-        local nSets = 0
-        for g = 1, #Config.GENRES do if bn.genreUnlocked[g] then nSets = nSets + 1 end end
-        compView.setSub = "类别套装 " .. nSets .. "/" .. #Config.GENRES .. "（每类" .. (Config.GENRE_SET_GOAL or 10) .. "本解锁）"
+        compView.setTxt = "已收 " .. bn.uniqueTitles .. "/" .. #Config.TITLES .. " 部 · 孤本 " .. bn.uniqueRare .. " 本 · 套系 " .. (bn.bondUnlockedTotal or 0) .. "/12"
+        compView.setSub = bn.milestoneDesc
     else
         local gname = Config.GENRES[genre].name
         local cnt = bn.titleCounts[genre] or 0
@@ -220,6 +219,125 @@ local function RefreshComp(genre)
         compView.setSub = gb and gb.desc or ""
     end
     return compView
+end
+
+-- ---------------------------------------------------------------- 12 组套系羁绊缓存（零分配）
+local bondView = { ver = -1, summaryStr = "", items = {} }
+local seenTitleSnap = {}
+local seenRareSnap = {}
+for bi = 1, 12 do
+    bondView.items[bi] = { name = "", desc = "", cntStr = "0/2", statStr = "未齐", statCol = TC.textSub, unlocked = false, isRareAll = false, books = {}, count = 0 }
+end
+
+local function RefreshBonds()
+    if bondView.ver == State.version then return bondView end
+    bondView.ver = State.version
+    local d = State.data
+    local col = d and d.collection or {}
+    for i = 1, #Config.TITLES do
+        seenTitleSnap[i] = false
+        seenRareSnap[i] = false
+    end
+    for k, v in pairs(col) do
+        if v == true then
+            local t, q = State.ParseKey(k)
+            if t then
+                seenTitleSnap[t] = true
+                if q == Config.Q_RARE then seenRareSnap[t] = true end
+            end
+        end
+    end
+
+    local bn = State.Bonuses()
+    bondView.summaryStr = "已激活 " .. (bn.bondUnlockedTotal or 0) .. "/12 套系 · 凑齐一套即享全店光环"
+    for bi, bd in ipairs(Config.BOOK_BONDS or {}) do
+        local dst = bondView.items[bi]
+        if dst then
+            dst.name = bd.name
+            dst.desc = bd.desc
+            local need = #bd.ids
+            local cnt = bn.bondCounts[bi] or 0
+            local on = bn.bondUnlocked[bi] == true
+            local rareAll = bn.bondRare[bi] == true
+            dst.unlocked = on
+            dst.isRareAll = rareAll
+            dst.cntStr = cnt .. "/" .. need
+            if rareAll then
+                dst.statStr = "孤本全齐"
+                dst.statCol = TC.amberDk
+            elseif on then
+                dst.statStr = "已激活"
+                dst.statCol = TC.greenDk
+            else
+                dst.statStr = cnt .. "/" .. need
+                dst.statCol = TC.textSub
+            end
+            dst.count = need
+            for k = 1, need do
+                local tid = bd.ids[k]
+                local ti = Config.TITLES[tid]
+                local row = dst.books[k]
+                if not row then
+                    row = {}
+                    dst.books[k] = row
+                end
+                row.tid = tid
+                row.key = State.MakeKey(tid, seenRareSnap[tid] and Config.Q_RARE or 3)
+                row.name = ti and ti.name or ""
+                row.has = seenTitleSnap[tid] == true
+                row.rare = seenRareSnap[tid] == true
+            end
+        end
+    end
+    return bondView
+end
+
+-- ---------------------------------------------------------------- 双轨藏书里程碑缓存（零分配）
+local msView = {
+    ver = -1,
+    titleHead = "名著收录 0/122 部",
+    titleFrac = 0,
+    rareHead = "孤本珍藏 0 本",
+    rareFrac = 0,
+    titleRows = {},
+    rareRows = {},
+}
+for i = 1, 5 do msView.titleRows[i] = { left = "", right = "", badge = "", active = false } end
+for i = 1, 4 do msView.rareRows[i] = { left = "", right = "", badge = "", active = false } end
+
+local function RefreshMilestones()
+    if msView.ver == State.version then return msView end
+    msView.ver = State.version
+    local bn = State.Bonuses()
+    local uT = bn.uniqueTitles or 0
+    local uR = bn.uniqueRare or 0
+    local totT = #Config.TITLES
+    msView.titleHead = "名著收录 " .. uT .. "/" .. totT .. " 部"
+    msView.titleFrac = math.min(1, uT / math.max(1, totT))
+    msView.rareHead = "孤本珍藏 " .. uR .. "/24 本"
+    msView.rareFrac = math.min(1, uR / 24)
+
+    for i, ms in ipairs(Config.TITLE_MILESTONES or {}) do
+        local r = msView.titleRows[i]
+        if r then
+            local ok = (uT >= ms.count)
+            r.left = ms.count .. "部 · " .. ms.title
+            r.right = ms.desc
+            r.badge = ok and "已激活" or "未达"
+            r.active = ok
+        end
+    end
+    for i, ms in ipairs(Config.RARE_MILESTONES or {}) do
+        local r = msView.rareRows[i]
+        if r then
+            local ok = (uR >= ms.count)
+            r.left = ms.count .. "本 · " .. ms.title
+            r.right = ms.desc
+            r.badge = ok and "已激活" or "未达"
+            r.active = ok
+        end
+    end
+    return msView
 end
 
 local ordView = { ver = -1, items = {} }
@@ -547,73 +665,182 @@ function LibraryScreen.Draw(w, nvg, l, cur, dotOrders, alpha, BtnFn, AddHitFn)
         BtnFn(w, nvg, "read", 0, sx + padX + bw1 + 8, btnY, bw2, 44, "翻阅本书", sel and "primary" or "disabled")
 
     -- =======================================================================
-    -- Tab 3: 名著图鉴（按类别筛 + 占满边框透明 3D 展示 + 收集套装加成）
+    -- Tab 3: 名著图鉴（图鉴网格 / 公认套系羁绊 / 双轨藏书里程碑）
     -- =======================================================================
     elseif cur.tab == 3 then
-        local chipGap = 4
-        local chipW = floor((contentW - 5 * chipGap) / 6)
-        for idx = 1, 6 do
-            local g = idx - 1
-            local fx = sx + padX + (idx - 1) * (chipW + chipGap)
-            Theme.TabMark(nvg, fx, bodyTop, chipW, 24, GENRE_CHIPS[idx], cur.genre == g, alpha)
-            AddHitFn(w, "genre", g, fx, bodyTop, chipW, 24)
+        local compMode = cur.compMode or 1
+        local modeW = floor((contentW - 8) / 3)
+        for m = 1, 3 do
+            local mx = sx + padX + (m - 1) * (modeW + 4)
+            Theme.TabMark(nvg, mx, bodyTop, modeW, 24, COMP_MODES[m], compMode == m, alpha)
+            AddHitFn(w, "compMode", m, mx, bodyTop, modeW, 24)
         end
 
-        local cv = RefreshComp(cur.genre)
-        local list = cv.list
-        local dossierH = 104
-        local dy = footTop - dossierH
-        local gridTop = bodyTop + 32
-        local gridAvail = dy - gridTop - 6
-
-        local rows = (gridAvail >= 280) and 3 or 2
-        local perPage = rows * 4
-        cur._perPage = perPage
-        local pages = max(1, (#list + perPage - 1) // perPage)
-        if cur.page > pages then cur.page = pages end
-        local base = (cur.page - 1) * perPage
-        if cur.sel > #list - base then cur.sel = max(1, #list - base) end
-
-        local colGap = 4
-        local rowGap = 8
-        local cw = floor((contentW - colGap * 3) / 4)
-        local chMax = floor((gridAvail - (rows - 1) * rowGap) / rows)
-        local ch = min(116, max(80, min(floor((cw - 4) / 0.75 + 4), chMax)))
-        for row = 0, rows - 1 do
-            DrawShelfPlank(nvg, sx + padX, gridTop + row * (ch + rowGap) + ch - 2, contentW, alpha)
-        end
-        for k = 1, perPage do
-            local col, row = (k - 1) % 4, (k - 1) // 4
-            local cxCell = sx + padX + col * (cw + colGap)
-            local cyCell = gridTop + row * (ch + rowGap)
-            local it = list[base + k]
-            if it then
-                if it.has then
-                    LibraryScreen.DrawBookCell(nvg, cxCell, cyCell, cw, ch, it.key, cur.sel == k, nil, nil, nil, BOOK_MINI_OPT)
-                else
-                    LibraryScreen.DrawBookCell(nvg, cxCell, cyCell, cw, ch, nil, cur.sel == k, nil, nil, nil, nil, nil, it.q)
-                    Pix.UiText(nvg, cxCell + cw * 0.5, cyCell + ch * 0.5 - 10, "?", 18, COL_EMPTY_LOCK, "center", OPT_CB)
-                end
-                AddHitFn(w, "cell", k, cxCell, cyCell, cw, ch)
+        if compMode == 1 then
+            local chipY = bodyTop + 28
+            local chipGap = 4
+            local chipW = floor((contentW - 5 * chipGap) / 6)
+            for idx = 1, 6 do
+                local g = idx - 1
+                local fx = sx + padX + (idx - 1) * (chipW + chipGap)
+                Theme.TabMark(nvg, fx, chipY, chipW, 24, GENRE_CHIPS[idx], cur.genre == g, alpha)
+                AddHitFn(w, "genre", g, fx, chipY, chipW, 24)
             end
-        end
 
-        Theme.Inset(nvg, sx + padX, dy, contentW, dossierH, alpha)
-        local sel = list[base + cur.sel]
-        if sel then
-            Pix.UiText(nvg, sx + padX + 12, dy + 8, sel.label, 13.5, sel.has and sel.qc or TC.textSub, "left", sel.has and OPT_LB or OPT_L)
-            Pix.UiText(nvg, sx + padX + 12, dy + 29, sel.tierAuthor, 12, sel.has and sel.tc or TC.textSub, "left", OPT_L)
-        end
-        Pix.UiText(nvg, sx + padX + 12, dy + 54, cv.setTxt, 12, TC.textDk, "left", OPT_L)
-        Pix.UiText(nvg, sx + padX + 12, dy + 74, cv.setSub, 11, TC.amberDk, "left", OPT_L)
-        DrawPager(w, nvg, BtnFn, sx + sw - padX - 128, dy + dossierH - 33, cur.page, pages)
+            local cv = RefreshComp(cur.genre)
+            local list = cv.list
+            local dossierH = 104
+            local dy = footTop - dossierH
+            local gridTop = chipY + 30
+            local gridAvail = dy - gridTop - 6
 
-        local bw1 = floor((contentW - 8) * 0.36)
-        local bw2 = contentW - 8 - bw1
-        BtnFn(w, nvg, "close", 0, sx + padX, btnY, bw1, 44, "关闭", "cream")
-        BtnFn(w, nvg, "read", 0, sx + padX + bw1 + 8, btnY, bw2, 44,
-            (sel and sel.has) and "翻阅本书" or "尚未收藏",
-            (sel and sel.has) and "primary" or "disabled")
+            local rows = (gridAvail >= 280) and 3 or 2
+            local perPage = rows * 4
+            cur._perPage = perPage
+            local pages = max(1, (#list + perPage - 1) // perPage)
+            if cur.page > pages then cur.page = pages end
+            local base = (cur.page - 1) * perPage
+            if cur.sel > #list - base then cur.sel = max(1, #list - base) end
+
+            local colGap = 4
+            local rowGap = 8
+            local cw = floor((contentW - colGap * 3) / 4)
+            local chMax = floor((gridAvail - (rows - 1) * rowGap) / rows)
+            local ch = min(116, max(80, min(floor((cw - 4) / 0.75 + 4), chMax)))
+            for row = 0, rows - 1 do
+                DrawShelfPlank(nvg, sx + padX, gridTop + row * (ch + rowGap) + ch - 2, contentW, alpha)
+            end
+            for k = 1, perPage do
+                local col, row = (k - 1) % 4, (k - 1) // 4
+                local cxCell = sx + padX + col * (cw + colGap)
+                local cyCell = gridTop + row * (ch + rowGap)
+                local it = list[base + k]
+                if it then
+                    if it.has then
+                        LibraryScreen.DrawBookCell(nvg, cxCell, cyCell, cw, ch, it.key, cur.sel == k, nil, nil, nil, BOOK_MINI_OPT)
+                    else
+                        LibraryScreen.DrawBookCell(nvg, cxCell, cyCell, cw, ch, nil, cur.sel == k, nil, nil, nil, nil, nil, it.q)
+                        Pix.UiText(nvg, cxCell + cw * 0.5, cyCell + ch * 0.5 - 10, "?", 18, COL_EMPTY_LOCK, "center", OPT_CB)
+                    end
+                    AddHitFn(w, "cell", k, cxCell, cyCell, cw, ch)
+                end
+            end
+
+            Theme.Inset(nvg, sx + padX, dy, contentW, dossierH, alpha)
+            local sel = list[base + cur.sel]
+            if sel then
+                Pix.UiText(nvg, sx + padX + 12, dy + 8, sel.label, 13.5, sel.has and sel.qc or TC.textSub, "left", sel.has and OPT_LB or OPT_L)
+                Pix.UiText(nvg, sx + padX + 12, dy + 29, sel.tierAuthor, 12, sel.has and sel.tc or TC.textSub, "left", OPT_L)
+            end
+            Pix.UiText(nvg, sx + padX + 12, dy + 54, cv.setTxt, 12, TC.textDk, "left", OPT_L)
+            Pix.UiText(nvg, sx + padX + 12, dy + 74, cv.setSub, 11, TC.amberDk, "left", OPT_L)
+            DrawPager(w, nvg, BtnFn, sx + sw - padX - 128, dy + dossierH - 33, cur.page, pages)
+
+            local bw1 = floor((contentW - 8) * 0.36)
+            local bw2 = contentW - 8 - bw1
+            BtnFn(w, nvg, "close", 0, sx + padX, btnY, bw1, 44, "关闭", "cream")
+            BtnFn(w, nvg, "read", 0, sx + padX + bw1 + 8, btnY, bw2, 44,
+                (sel and sel.has) and "翻阅本书" or "尚未收藏",
+                (sel and sel.has) and "primary" or "disabled")
+
+        elseif compMode == 2 then
+            local bv = RefreshBonds()
+            local totalBonds = #(Config.BOOK_BONDS or {})
+            local perPage = 4
+            cur._perPage = perPage
+            local pages = max(1, (totalBonds + perPage - 1) // perPage)
+            if cur.page > pages then cur.page = pages end
+            local base = (cur.page - 1) * perPage
+
+            Pix.UiText(nvg, sx + padX + 2, bodyTop + 31, bv.summaryStr, 12, TC.woodDk, "left", OPT_LB)
+            local listTop = bodyTop + 52
+            local listAvail = footTop - listTop - 38
+            local rowGap = 8
+            local cardH = min(98, max(78, floor((listAvail - (perPage - 1) * rowGap) / perPage)))
+            for k = 1, perPage do
+                local it = bv.items[base + k]
+                if not it or it.count <= 0 then break end
+                local ry = listTop + (k - 1) * (cardH + rowGap)
+                Theme.Inset(nvg, sx + padX, ry, contentW, cardH, alpha)
+                Pix.UiText(nvg, sx + padX + 10, ry + 7, it.name, 13, it.unlocked and TC.woodDk or TC.textDk, "left", OPT_LB)
+                Pix.UiText(nvg, sx + padX + 150, ry + 8, it.desc, 11.5, TC.amberDk, "left", OPT_L)
+                Pix.UiText(nvg, sx + sw - padX - 10, ry + 8, it.statStr, 11.5, it.statCol, "right", OPT_LB)
+
+                local cnt = it.count
+                local subGap = 6
+                local subW = floor((contentW - 20 - (cnt - 1) * subGap) / math.max(cnt, 4))
+                local bookY = ry + 26
+                local bookH = max(34, cardH - 44)
+                for j = 1, cnt do
+                    local bk = it.books[j]
+                    local bx = sx + padX + 10 + (j - 1) * (subW + subGap)
+                    if bk.has then
+                        LibraryScreen.DrawBookCell(nvg, bx, bookY, subW, bookH, bk.key, false, nil, nil, nil, BOOK_MINI_OPT)
+                    else
+                        LibraryScreen.DrawBookCell(nvg, bx, bookY, subW, bookH, nil, false, nil, nil, nil, nil, nil, 3)
+                        Pix.UiText(nvg, bx + subW * 0.5, bookY + bookH * 0.5 - 8, "?", 14, COL_EMPTY_LOCK, "center", OPT_CB)
+                    end
+                    Pix.UiText(nvg, bx + subW * 0.5, bookY + bookH + 1, bk.name, 10, bk.has and TC.textDk or TC.textSub, "center", OPT_C)
+                end
+            end
+            DrawPager(w, nvg, BtnFn, sx + sw - padX - 128, footTop - 32, cur.page, pages)
+            BtnFn(w, nvg, "close", 0, sx + padX, btnY, contentW, 44, "关闭", "cream")
+
+        else
+            local mv = RefreshMilestones()
+            local topY = bodyTop + 30
+            local availH = footTop - topY - 4
+            local topH = floor(availH * 0.53)
+            local botH = availH - topH - 8
+
+            -- 轨1：名著收录轨
+            Theme.Inset(nvg, sx + padX, topY, contentW, topH, alpha)
+            Pix.UiText(nvg, sx + padX + 12, topY + 8, "名著收录轨", 13.5, TC.woodDk, "left", OPT_LB)
+            Pix.UiText(nvg, sx + sw - padX - 12, topY + 9, mv.titleHead, 12, TC.amberDk, "right", OPT_LB)
+            local barW = contentW - 24
+            if nvgRoundedRect then
+                nvgBeginPath(nvg); nvgRoundedRect(nvg, sx + padX + 12, topY + 28, barW, 7, 3.5)
+                nvgFillColor(nvg, Pix.rgba(TC.creamEdge, 165)); nvgFill(nvg)
+                local fw = floor(barW * mv.titleFrac + 0.5)
+                if fw > 0 then
+                    nvgBeginPath(nvg); nvgRoundedRect(nvg, sx + padX + 12, topY + 28, max(6, fw), 7, 3.5)
+                    nvgFillColor(nvg, Pix.rgba(TC.green, 235)); nvgFill(nvg)
+                end
+            end
+            local rStep1 = max(24, floor((topH - 44) / 5))
+            for i = 1, 5 do
+                local mr = mv.titleRows[i]
+                local ry = topY + 40 + (i - 1) * rStep1
+                Pix.UiText(nvg, sx + padX + 12, ry, mr.left, 11.5, mr.active and TC.woodDk or TC.textSub, "left", mr.active and OPT_LB or OPT_L)
+                Pix.UiText(nvg, sx + sw - padX - 56, ry, mr.right, 11.5, mr.active and TC.amberDk or TC.textSub, "right", OPT_L)
+                Pix.UiText(nvg, sx + sw - padX - 12, ry, mr.badge, 11, mr.active and TC.greenDk or TC.textSub, "right", OPT_LB)
+            end
+
+            -- 轨2：孤本珍藏轨
+            local y2 = topY + topH + 8
+            Theme.Inset(nvg, sx + padX, y2, contentW, botH, alpha)
+            Pix.UiText(nvg, sx + padX + 12, y2 + 8, "孤本珍藏轨", 13.5, TC.woodDk, "left", OPT_LB)
+            Pix.UiText(nvg, sx + sw - padX - 12, y2 + 9, mv.rareHead, 12, TC.amberDk, "right", OPT_LB)
+            if nvgRoundedRect then
+                nvgBeginPath(nvg); nvgRoundedRect(nvg, sx + padX + 12, y2 + 28, barW, 7, 3.5)
+                nvgFillColor(nvg, Pix.rgba(TC.creamEdge, 165)); nvgFill(nvg)
+                local fw = floor(barW * mv.rareFrac + 0.5)
+                if fw > 0 then
+                    nvgBeginPath(nvg); nvgRoundedRect(nvg, sx + padX + 12, y2 + 28, max(6, fw), 7, 3.5)
+                    nvgFillColor(nvg, Pix.rgba(TC.amber, 240)); nvgFill(nvg)
+                end
+            end
+            local rStep2 = max(24, floor((botH - 44) / 4))
+            for i = 1, 4 do
+                local mr = mv.rareRows[i]
+                local ry = y2 + 40 + (i - 1) * rStep2
+                Pix.UiText(nvg, sx + padX + 12, ry, mr.left, 11.5, mr.active and TC.woodDk or TC.textSub, "left", mr.active and OPT_LB or OPT_L)
+                Pix.UiText(nvg, sx + sw - padX - 56, ry, mr.right, 11.5, mr.active and TC.amberDk or TC.textSub, "right", OPT_L)
+                Pix.UiText(nvg, sx + sw - padX - 12, ry, mr.badge, 11, mr.active and TC.greenDk or TC.textSub, "right", OPT_LB)
+            end
+
+            BtnFn(w, nvg, "close", 0, sx + padX, btnY, contentW, 44, "关闭", "cream")
+        end
 
     -- =======================================================================
     -- Tab 4: 书客委托
@@ -658,6 +885,8 @@ function LibraryScreen.Click(kind, i, cur, hooks)
         cur.page, cur.sel = 1, 1
     elseif kind == "genre" then
         cur.genre, cur.page, cur.sel = i, 1, 1
+    elseif kind == "compMode" then
+        cur.compMode, cur.page, cur.sel = i, 1, 1
     elseif kind == "cell" then
         cur.sel = i
     elseif kind == "prev" then
@@ -668,10 +897,12 @@ function LibraryScreen.Click(kind, i, cur, hooks)
             total = #RefreshAllView(cur.filter).list
         elseif cur.tab == 2 then
             total = #RefreshLogView(cur.logFilter).list
+        elseif cur.compMode == 2 then
+            total = #(Config.BOOK_BONDS or {})
         else
             total = #RefreshComp(cur.genre).list
         end
-        local perPage = cur._perPage or ((cur.tab == 2) and 5 or 8)
+        local perPage = cur._perPage or ((cur.tab == 2) and 5 or ((cur.tab == 3 and cur.compMode == 2) and 4 or 8))
         local pages = max(1, (total + perPage - 1) // perPage)
         if cur.page < pages then cur.page, cur.sel = cur.page + 1, 1 end
     elseif kind == "read" then

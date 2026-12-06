@@ -143,14 +143,14 @@ boxfx.props.onClick(boxfx, { x = sk.x + 2, y = sk.y + 2 }) -- 直接跳过到展
 assert(boxfx.done)
 boxfx:Render(vg)
 assert(boxfx.cards[3].key == "1:5", "先兆动画篡改了结果")
--- 再开一盒（金币足够且已解锁）
+-- 再来一发（金币足够且已解锁）
 State.data.coins = 1000
 State.data.level = 3
 local inv0 = State.InvTotal()
 local h = boxfx.hits.again
 boxfx.props.onClick(boxfx, { x = h.x + 2, y = h.y + 2 })
-assert(boxfx:IsActive() and boxfx.phase == "charge", "再开一盒没有重新开始")
-assert(State.InvTotal() == inv0 + 3, "再开一盒没有入库")
+assert(boxfx:IsActive() and boxfx.phase == "charge", "再来一发没有重新开始")
+assert(State.InvTotal() == inv0 + 1, "再来一发没有入库")
 boxfx:Close()
 -- Showcase + BoxFx 每帧零分配检查（2轮GC）
 local function CheckRenderAlloc(tag, fn)
@@ -217,7 +217,8 @@ end
 OpenViaNav(3, "shop")
 ClickModal("cell", 3)
 RenderAll("商店-典藏")
-assert(texts["开盒 ¥220"])
+assert(texts["单开"] and texts["十连开"], "商店应展示单开与十连开两个大按钮")
+assert(texts["¥90"] and texts["¥810"], "商店单开/十连价格文案异常")
 ClickModal("ok")
 assert(boxfx:IsActive(), "商店开盒没有播放特效")
 Step(6)
@@ -271,10 +272,16 @@ ClickModal("mode")
 assert(State.ShelfMode(si) == "high", "切换书架模式失败")
 ClickModal("close")
 
--- 委托快捷按钮（V3 底栏第 4 槽）
+-- 每日书市商城（V18 底栏第 4 槽）与书库内「委托」入口保留
+State.data.coins = 2000
 navButtons[4].props.onClick()
-assert(Hud.CurrentPanel() == "books", "底栏委托按钮未打开委托页")
-RenderAll("委托快捷", true)
+assert(Hud.CurrentPanel() == "mall", "底栏第4槽未打开每日书市商城")
+RenderAll("每日书市", true)
+ClickModal("buy")
+ClickModal("refresh")
+ClickModal("close")
+Hud.OpenOrders()
+assert(Hud.CurrentPanel() == "books", "书库内委托入口未打开")
 ClickModal("close")
 
 -- 升级（V3 底栏第 2 槽）
@@ -467,10 +474,6 @@ do
     nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
     nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
     Hud.CloseModal()
-    local Sprites9 = require("render/Sprites")
-    for id = 1, 116 do
-        Sprites9.Book3D(vg, id .. ":3", 0, 0, 72, 96, { noFx = true, fullBleed = true })
-    end
     World.phase = "open"
     State.data.dayTime = 40
     for _ = 1, 6 do World.Spawn() end
@@ -738,9 +741,12 @@ do
     RenderAll("贴图-欢迎回来", true)
     Hud.CloseModal()
     local Sprites9 = require("render/Sprites")
-    for id = 1, 116 do
+    for id = 1, #H.Config.TITLES do
         Sprites9.Book3D(vg, id .. ":3", 0, 0, 72, 96, { noFx = true, fullBleed = true })
     end
+    State.StartCampaign("flyer")
+    RenderAll("贴图-门口立牌", true)
+    State.data.campaign = nil
     World.phase = "open"
 
     if count > 0 then
@@ -852,8 +858,8 @@ do
         end
     end
     State.Touch()
-    assert(State.Bonuses().genreUnlocked[1] == true, "小说套装应该已激活")
-    assert(State.BookPrice("1:3") == math.floor(Config.TITLES[1].base * 1.1 + 0.5), "图鉴套装未提高卖书价格")
+    assert(State.Bonuses().genreUnlocked[1] == true and State.Bonuses().sell >= 0.10, "小说套装应该已激活")
+    assert(State.BookPrice("1:3") == math.floor(Config.TITLES[1].base * (1 + State.Bonuses().sell) + 0.5), "图鉴套装未提高卖书价格")
 
     -- 10.2 委托订单（生成 + 交付 + 结算字段）
     assert(#State.data.orders == Config.ORDER_MAX, "新档应生成 3 个委托")
@@ -1148,7 +1154,7 @@ do
     end
 
     -- 11.6 4区全开满员 z=2.5 最广视野绘制调用 <= 8100 & 每帧零分配
-    State.data.cabinets = { "1:6", "3:5", "5:6", "7:5" }
+    State.data.cabinets = { { "1:6" }, { "3:6" }, { "5:6" }, { "7:6" } }
     for i = 1, Map.SHELF_CAP do
         if State.ShelfUnlocked(i) then
             State.PlaceOnShelf(i, State.MakeKey(((i - 1) % 20) + 1, ((i - 1) % 5) + 1), 1)
@@ -1541,7 +1547,7 @@ do
     for boxId = 1, 3 do
         if State.BoxUnlocked(boxId) then
             local okB, res = State.OpenBox(boxId)
-            assert(okB and #res == 3, "盲盒开盒应返回3本书")
+            assert(okB and #res == 1, "盲盒单开应返回1本书")
             for _, it in ipairs(res) do
                 assert(State.BookInfo(it.key) ~= nil, "开盒返回非法书 key: " .. tostring(it.key))
             end
@@ -1794,8 +1800,10 @@ do
     assert(snapDay2.counts.sold == 0, "隔夜后书库活跃总览中昨日已售书籍应被清除")
     assert(snapDay2.counts.rented == 1, "隔夜后书库总览中未归还借书应始终保留")
 
-    -- 到第3天归还日：借出的书自动归还回原书架1第1槽并清除印章
+    -- 到第3天归还日：借出的书自动归还回原书架1第1槽并清除印章（若触发逾期事件则追回验证）
     State.StartNextDay()
+    local Ev15 = require("game/Events")
+    if Ev15.Count() > 0 then Ev15.Resolve(2) end
     assert(State.data.day == 3)
     assert(State.ShelfMark(1, 1) == nil, "到期归还后已借走印章应自动清除")
     assert(State.ShelfSlot(1, 1) == k1, "到期归还后书本应放回原书架第1格")
@@ -1862,13 +1870,13 @@ do
 end
 
 -- ============================================================================
--- 17. V15 全量 116 本书：专属立体封面 + 万字全本精讲 + 零分配验证
+-- 17. V15/V20 全量 122 本书：专属立体封面 + 万字全本精讲 + 零分配验证
 -- ============================================================================
 do
     local Sprites = require("render/Sprites")
     local Books = require("data/Books")
     local Reader = require("ui/Reader")
-    assert(#Books.TITLES == 116, "应包含 116 部世界名著目录")
+    assert(#Books.TITLES == 122, "应包含 122 部世界名著目录")
 
     local G = {}
     local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
@@ -1893,7 +1901,7 @@ do
     end
 
     local covOpt = { noFx = true, fullBleed = true }
-    for id = 1, 116 do
+    for id = 1, #Books.TITLES do
         Sprites.Book3D(vg, id .. ":3", (id % 6) * 60, math.floor(id / 6) * 20, 72, 96, covOpt)
         assert(Hud.OpenReader(id .. ":3"), "应可打开阅读器 id=" .. id)
         local st = Reader.State()
@@ -2022,6 +2030,265 @@ do
     if showcase:IsActive() then showcase:Close() end
     Hud.CloseModal()
     RenderAll("V17-方案B主界面", true)
+end
+
+-- ============================================================================
+-- 20. V18 验收：单开 ¥20 / 十连开 / 设置跳过开盒动画 / 每日直购书市商城
+-- ============================================================================
+do
+    State.Load(nil)
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+    State.data.coins = 2500
+
+    local c0, inv0 = State.data.coins, State.InvTotal()
+    local ok1, r1 = State.OpenBox(1, 1)
+    assert(ok1 and #r1 == 1 and State.data.coins == c0 - 20 and State.InvTotal() == inv0 + 1, "单开应扣 ¥20 并入库 1 本")
+
+    local c1, inv1 = State.data.coins, State.InvTotal()
+    local ok10, r10 = State.OpenBox(1, 10)
+    assert(ok10 and #r10 == 10 and State.data.coins == c1 - 180 and State.InvTotal() == inv1 + 10, "十连开应扣 ¥180 并入库 10 本")
+
+    -- 十连开结果展示与渲染零分配检查
+    boxfx:Play(1, r10, nil, true)
+    assert(boxfx:IsActive() and boxfx.phase == "done" and boxfx.count == 10, "跳过动画模式应直达 10 本结果页")
+    CheckRenderAlloc("V18-十连成果", function() boxfx:Render(vg) end)
+    boxfx:Close()
+
+    -- 设置「跳过开盒动画」开关测试
+    Hud.OpenSettings()
+    RenderAll("V18-设置页", true)
+    assert(texts["跳过开盒动画"], "设置页缺少「跳过开盒动画」开关")
+    local prevSkip = H.Save.prefs.skipBoxAnim
+    ClickModal("skipbox")
+    assert(H.Save.prefs.skipBoxAnim == not prevSkip, "点击设置开盒跳过开关未生效")
+    H.Save.prefs.skipBoxAnim = true
+    Hud.CloseModal()
+
+    assert(Hud.OpenBox(1, 10), "跳过动画开启后开十连失败")
+    assert(boxfx:IsActive() and boxfx.done == true and boxfx.phase == "done", "开启跳过开盒动画后应点击即出结果")
+    boxfx:Close()
+    H.Save.prefs.skipBoxAnim = false
+    H.Save.SavePrefs()
+
+    -- 每日直购书市商城：高价缺书收藏专用（无折扣且 >= 2.4倍售价），未拥有书显示 NEW
+    State.data.coins = 5000
+    Hud.OpenMall()
+    RenderAll("V18-每日书市", true)
+    local items = State.EnsureMall()
+    assert(#items == 6, "每日书市应固定 6 本")
+    local hasNew = false
+    for idx = 1, 6 do
+        local it = items[idx]
+        assert(it.discount == 100, "商城不应有低价折扣")
+        local minExpected = math.max(50, math.floor(State.BookPrice(it.key) * 2.4))
+        assert(it.price >= minExpected, "商城定价必须无性价比（远高于售价）")
+        if not State.data.collection[it.key] then hasNew = true end
+    end
+    assert(hasNew and texts["NEW"], "商城未收录的书封面上应显示 NEW 标记")
+    local invB = State.InvTotal()
+    local costM = items[1].price
+    local coinsBeforeM = State.data.coins
+    ClickModal("buy")
+    assert(items[1].bought == true and State.InvTotal() == invB + 1 and State.data.coins == coinsBeforeM - costM, "商城直购扣款或入库异常")
+    Hud.CloseModal()
+    State.StartNextDay()
+    local itemsNext = State.EnsureMall()
+    assert(#itemsNext == 6 and not itemsNext[1].bought, "跨日后商城应刷新每日新书")
+end
+
+-- ============================================================================
+-- 21. V19 验收：客流动态公式 + 运营控制台(OpsModal) + 随机事件(Events/EventModal)
+-- ============================================================================
+do
+    local Events = require("game/Events")
+    State.Load(nil)
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+    State.data.coins = 3000
+
+    -- 1) 客流动态公式五因子联动验证 + MallPrice 不受店内打折影响
+    State.InvAdd("1:3", 1)
+    State.InvAdd("6:3", 1)
+    State.InvAdd("11:3", 1)
+    State.FillShelf(1, 3, true)
+    local t0 = State.TrafficInfo().totalMult
+
+    -- 切换 8折引流：客流倍率提升、书售价下降，但商城直购价不变
+    local mallP0 = State.MallPrice("1:3")
+    local bookP0 = State.BookPrice("1:3")
+    assert(State.SetPriceTier(1))
+    assert(State.BookPrice("1:3") < bookP0, "8折引流应降低店内售价")
+    assert(State.MallPrice("1:3") == mallP0, "每日书市直购价不应受店内打折影响")
+    local tCheap = State.TrafficInfo().totalMult
+    assert(tCheap > t0, "8折引流应提高客流倍率")
+
+    -- 切换 精品溢价 + 举办推广活动
+    assert(State.SetPriceTier(3))
+    local tExp = State.TrafficInfo().totalMult
+    assert(tExp < tCheap, "精品溢价客流应低于8折引流")
+    assert(State.SetPriceTier(2))
+
+    local okCp = State.StartCampaign("flyer")
+    assert(okCp and State.TrafficInfo().campBonus >= 0.30, "开启街口传单应提供 +30% 客流加成")
+
+    -- 2) 店铺经营第 4 页签「客流」渲染 & 点击 & 零堆分配验证
+    Hud.OpenUpgrade(4)
+    RenderAll("V19-客流控制台", true)
+    assert(texts["综合客流"] and texts["店内定价"] and texts["今日推广"], "客流页签未完整绘制")
+    CheckRenderAlloc("V19-客流页签", function() RenderAll("", true) end)
+    ClickModal("pricetier", 1)
+    assert(State.PriceTier() == 1, "点击客流定价按钮未切换到 8折引流")
+    ClickModal("campaign", 2)
+    Hud.CloseModal()
+
+    -- 3) 6 类随机事件推送、弹窗渲染、零堆分配与结算
+    local rId = State.RentBook("2:3", 1, "林同学", 1, 1)
+    Events.Push({ kind = "overdue", key = "2:3", who = "林同学", shelfId = 1, slot = 1, rentalId = rId, basePrice = 40 })
+    Events.Push({ kind = "lost",    key = "3:2", who = "张同学", shelfId = 1, slot = 2, rentalId = 0, basePrice = 35 })
+    Events.Push({ kind = "damaged", key = "4:3", who = "王先生", shelfId = 1, slot = 3, rentalId = 0, basePrice = 50 })
+    Events.Push({ kind = "haggle",  key = "1:3", shelfId = 1, slot = 1, basePrice = 60 })
+    Events.Push({ kind = "rain_leak" })
+    assert(Events.Count() == 5)
+
+    -- 逾期：选择 严正追回（第2项）
+    assert(Hud.OpenEvent(), "有待处理事件时应能打开事件弹窗")
+    RenderAll("V19-随机事件弹窗", true)
+    assert(texts["逾期未还"] and texts["严正追回"], "事件弹窗内容缺失")
+    CheckRenderAlloc("V19-事件弹窗帧", function() RenderAll("", true) end)
+    local repBefore = State.data.rep
+    ClickModal("choice", 2)
+    assert(State.data.rep == repBefore - 1 and Events.Count() == 4, "逾期追回结算异常")
+
+    -- 遗失：选择 按价索赔（第1项）
+    local coinsL = State.data.coins
+    assert(Events.Resolve(1) and State.data.coins > coinsL and Events.Count() == 3, "遗失索赔应加金币")
+    -- 污损：选择 细心修复（第1项）
+    local invD = State.InvTotal()
+    assert(Events.Resolve(1) and State.InvTotal() >= invD and Events.Count() == 2, "修复破损应返还图书")
+    -- 砍价：选择 婉拒（第2项）
+    assert(Events.Resolve(2) and Events.Count() == 1, "砍价婉拒应移除事件")
+    -- 漏雨：选择 水桶暂接（第2项 -> 今日客流 -20%）
+    local tBeforeRain = State.TrafficInfo().totalMult
+    assert(Events.Resolve(2) and Events.Count() == 0, "漏雨暂接应结算成功")
+    assert(State.TrafficInfo().totalMult < tBeforeRain, "水桶暂接应降低今日客流")
+
+    -- 老教授赠书：欣然收下
+    Events.Push({ kind = "donate", key = "5:3" })
+    local invP = State.InvTotal()
+    assert(Events.Resolve(1) and State.InvTotal() == invP + 1, "赠书事件应加1本精装书")
+    Hud.CloseModal()
+end
+
+-- ============================================================================
+-- 22. V20 验收：6本新书+万字导读 / 典藏展柜孤本永展升级打赏 / 12组公认套系+双轨里程碑 / 门口立牌 / 精简书架
+-- ============================================================================
+do
+    assert(#Config.TITLES == 122, "名著总数应扩充至 122 部，实际 " .. #Config.TITLES)
+    for id = 117, 122 do
+        assert(Hud.OpenReader(id .. ":3"), "新增名著 #" .. id .. " 无法打开阅读器")
+        Hud.CloseModal()
+    end
+
+    State.Load(nil)
+    State.data.coins = 6000
+    State.data.day = 2
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+    assert(State.PlaceNewFurniture("cabinet", 8, 14, 0))
+
+    -- 1) 典藏展柜仅限 Q6 孤本，拒绝 Q1~Q5，支持 2→4→6→8 升级与放取，并提升客流书目分
+    State.InvAdd("1:5", 1)
+    State.InvAdd("1:6", 1)
+    State.InvAdd("6:6", 1)
+    State.InvAdd("7:6", 1)
+    State.InvAdd("8:6", 1)
+    local okLow = State.PlaceInCabinet("1:5", 1)
+    assert(not okLow, "展柜应拒绝 Q5 及以下非孤本图书")
+
+    local mBooksBefore = State.TrafficInfo().mBooks
+    assert(State.PlaceInCabinet("1:6", 1))
+    assert(State.PlaceInCabinet("6:6", 1))
+    assert(State.CabinetFilledCount(1) == 2 and not State.HasFreeCabinet(), "1级展柜应上限2本")
+    assert(State.TrafficInfo().mBooks > mBooksBefore, "展柜陈列孤本应提升客流书目倍率")
+
+    assert(State.UpgradeCabinet() and State.CabinetCapacity() == 4, "展柜首次升级应扩容至4席")
+    assert(State.PlaceInCabinet("7:6", 1))
+    assert(State.CabinetFilledCount(1) == 3, "扩容后应可放入第3本孤本")
+
+    -- 验证顾客绝不会购买典藏展柜内的孤本，但会在结账/阅读结束触发孤本瞻仰打赏
+    local cabBefore = State.CabinetFilledCount(1)
+    local activeTipsBefore = 0
+    for _, tp in ipairs(World.tips) do
+        if tp.active then activeTipsBefore = activeTipsBefore + (tp.amount or 0) end
+    end
+    for _ = 1, 20 do
+        World._TryCabinetAdmireTip({ type = { id = "collector", name = "收藏家" }, x = 5, y = 16 })
+    end
+    local activeTipsAfter = 0
+    for _, tp in ipairs(World.tips) do
+        if tp.active then activeTipsAfter = activeTipsAfter + (tp.amount or 0) end
+    end
+    assert(activeTipsAfter > activeTipsBefore, "展柜有孤本时应触发读者瞻仰打赏金币")
+    assert(State.CabinetFilledCount(1) == cabBefore, "展柜孤本应不卖不借")
+
+    -- 打开典藏展柜弹窗渲染、交互与零堆分配
+    Hud.OpenCabinet(1)
+    RenderAll("V20-典藏展柜弹窗", true)
+    assert(texts["典藏展柜 1"] and texts["扩容6席 ¥900"], "展柜弹窗标题或升级钮未显示")
+    CheckRenderAlloc("V20-典藏展柜帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 2) 12组读者公认套系羁绊与双轨里程碑解锁验证
+    local tipBonus0 = State.Bonuses().tip
+    for _, id in ipairs({ 105, 119, 120, 121 }) do
+        State.data.collection[State.MakeKey(id, 6)] = true
+    end
+    for tid = 1, 16 do
+        State.data.collection[State.MakeKey(tid, 3)] = true
+    end
+    State.Touch()
+    local bn20 = State.Bonuses()
+    assert(bn20.bondUnlocked[2] == true and bn20.bondRare[2] == true, "集齐莎士比亚四大悲剧应解锁套系及孤本全齐")
+    assert(bn20.tip > tipBonus0, "套系+双轨里程碑应提高展柜打赏加成")
+    assert(bn20.titleMsIdx >= 1 and bn20.rareMsIdx >= 1, "双轨藏书里程碑均应解锁")
+
+    -- 图鉴 Tab 3「套系」与「里程碑」零堆分配
+    Hud.OpenBooks()
+    ClickModal("tab", 3)
+    ClickModal("compMode", 2)
+    RenderAll("V20-套系羁绊页", true)
+    assert(texts["中国四大名著"] and texts["莎士比亚四大悲剧"], "套系羁绊页面未显示核心名著套系")
+    CheckRenderAlloc("V20-套系羁绊帧", function() RenderAll("", true) end)
+    ClickModal("compMode", 3)
+    RenderAll("V20-藏书里程碑页", true)
+    assert(texts["名著收录轨"] and texts["孤本珍藏轨"], "双轨里程碑页未完整渲染")
+    CheckRenderAlloc("V20-里程碑帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 3) 门口活动立牌 + 书架弹窗已彻底去除下方「本架外借 / 今日已买」条
+    assert(State.StartCampaign("reading"))
+    RenderAll("V20-门口活动立牌", true)
+    assert(texts["畅读特惠"] and texts["+40%"], "开启推广活动后门口立牌应显示活动名与增幅")
+    CheckRenderAlloc("V20-主舞台立牌帧", function() RenderAll("", true) end)
+
+    State.InvAdd("2:2", 1)
+    State.InvAdd("3:2", 1)
+    State.FillShelf(1, 2, true)
+    local boughtKey = State.TakeForCustomer(1, 1, false)
+    State.SellBook(boughtKey, 0, false, "老王", 1, 1)
+    State.InvAdd("4:2", 1)
+    State.PlaceOnShelf(1, "4:2", 1)
+    Hud.OpenShelf(1)
+    RenderAll("V20-精简书架弹窗", true)
+    assert(texts["本架外借 / 今日已买"] == nil, "书架弹窗不应再出现下方本架外借/今日已买栏")
+    Hud.CloseModal()
 end
 
 print("全部通过")

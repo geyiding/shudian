@@ -155,7 +155,7 @@ function Showcase:PlayBook(key, isNew, onDone, onCabinet)
     self.blurbTxt = title.blurb or ""
     self.onDone = onDone
     self.onCabinet = onCabinet
-    self.showCab = (quality.id >= Config.Q_HARD) and State.CabinetsUnlocked() and State.HasFreeCabinet() and (onCabinet ~= nil)
+    self.showCab = (quality.id >= Config.Q_RARE) and State.CabinetsUnlocked() and State.HasFreeCabinet() and (onCabinet ~= nil)
     self:ResetParticles(quality.id, self.targetPrice)
     Audio.Play(quality.id >= 6 and "showcase" or "sign", 0.85)
     self:Show()

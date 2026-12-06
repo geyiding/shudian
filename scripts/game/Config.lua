@@ -72,22 +72,28 @@ Config.LEVELS = {
     { lv = 5, xp = 4, needCollect = 60, needDecor = 125, needRep = 74, title = "五星文化地标", unlock = "解锁传世宝箱 · 客流永久+20%" },
 }
 
--- ---------------------------------------------------------------- 盲盒（5 档，rates 为品质 1~6 权重，tierWeights 为书目历史地位 1~5 权重）
+-- ---------------------------------------------------------------- 盲盒（5 档，单开 / 十连开（9折），rates 为品质 1~6 权重，tierWeights 为历史地位 1~5 权重）
 Config.BOXES = {
-    { id = 1, name = "旧书福袋", cost = 40,  unlockLv = 1, count = 3,
+    { id = 1, name = "旧书福袋", cost = 20,  cost10 = 180,  unlockLv = 1, count = 1,
       rates = { 40, 38, 18, 4, 0, 0 },     tierWeights = { 46, 30, 15, 7, 2 },  color = { 176, 120, 72 } },
-    { id = 2, name = "新书盲盒", cost = 90,  unlockLv = 2, count = 3,
+    { id = 2, name = "新书盲盒", cost = 40,  cost10 = 360,  unlockLv = 2, count = 1,
       rates = { 5, 15, 52, 22, 5.5, 0.5 }, tierWeights = { 24, 32, 24, 14, 6 }, color = { 72, 138, 220 } },
-    { id = 3, name = "典藏盲盒", cost = 220, unlockLv = 3, count = 3,
+    { id = 3, name = "典藏盲盒", cost = 90,  cost10 = 810,  unlockLv = 3, count = 1,
       rates = { 0, 0, 25, 50, 22, 3 },     tierWeights = { 10, 20, 30, 26, 14 }, color = { 150, 84, 214 },
-      pity = 10, pityQ = 5, pityDesc = "10 盒必出签名" },
-    { id = 4, name = "珍本秘匣", cost = 440, unlockLv = 4, count = 3,
+      pity = 10, pityQ = 5, pityDesc = "10 抽必出签名" },
+    { id = 4, name = "珍本秘匣", cost = 180, cost10 = 1620, unlockLv = 4, count = 1,
       rates = { 0, 0, 0, 55, 38, 7 },      tierWeights = { 4, 12, 24, 34, 26 }, color = { 232, 168, 44 },
-      pity = 20, pityQ = 6, pityDesc = "20 盒必出孤本" },
-    { id = 5, name = "传世宝箱", cost = 680, unlockLv = 5, count = 3,
+      pity = 20, pityQ = 6, pityDesc = "20 抽必出孤本" },
+    { id = 5, name = "传世宝箱", cost = 280, cost10 = 2520, unlockLv = 5, count = 1,
       rates = { 0, 0, 0, 30, 55, 15 },     tierWeights = { 0, 6, 18, 36, 40 },  color = { 220, 68, 80 },
-      pity = 10, pityQ = 6, pityDesc = "10 盒必出孤本" },
+      pity = 10, pityQ = 6, pityDesc = "10 抽必出孤本" },
 }
+
+-- ---------------------------------------------------------------- 每日直购书市商城（后期补齐缺书收藏专用高价货架）
+Config.MALL_SIZE = 6
+Config.MALL_REFRESH_COST = 60
+Config.MALL_MIN_PRICE = 50
+Config.MALL_MARKUP_BY_Q = { 2.5, 2.8, 3.0, 3.5, 4.0, 4.5 }
 
 -- ---------------------------------------------------------------- 饮品（鲜榨果汁机）
 Config.DRINKS = {
@@ -98,6 +104,9 @@ Config.DRINKS = {
 }
 
 Config.SHELF_CAPS = { 4, 6, 8, 12 } -- 书架容量等级（Lv0..Lv3）
+Config.CABINET_CAPS = { 2, 4, 6, 8 } -- 典藏展柜孤本席位等级（Lv0..Lv3）
+Config.CABINET_UPGRADE_COSTS = { 350, 900, 2200 }
+Config.CABINET_TIP_MULTS = { 1.0, 1.25, 1.55, 2.0 }
 
 -- ---------------------------------------------------------------- 升级（员工培训 + 店内设施，×1.5 价格梯度；书架与座位改为自由建造）
 Config.UPGRADES = {
@@ -120,7 +129,7 @@ Config.FURNITURE = {
     -- 功能拓展
     { id = "bar",        name = "咖啡吧台", category = "func",  sprite = "bar",             w = 3, h = 1, rotatable = false, layer = "floor", baseCost = 120, costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 8, desc = "配驻店调饮师，为阅读顾客现磨饮品" },
     { id = "book_table", name = "展书平台", category = "func",  sprite = "book_table",      w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 85,  costStep = 35,  maxCount = 3,  unlockLv = 1, decorScore = 5, desc = "开放式平摊精选台，随书架扩容可摆至 12 本" },
-    { id = "cabinet",    name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "陈列精装以上稀缺书 · 售价 ×1.3" },
+    { id = "cabinet",    name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "专展孤本 · 不卖不借 · 升客流与打赏" },
     { id = "sofa",       name = "复古沙发", category = "func",  sprite = "sofa",            w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 75,  costStep = 25,  maxCount = 5,  unlockLv = 1, decorScore = 6, desc = "松软双人读书沙发 · 大幅提升氛围" },
     -- 氛围装饰（地毯与绿植灯具）
     { id = "rug_red",    name = "波斯红毯", category = "decor", sprite = "rug_red",         w = 4, h = 3, rotatable = true,  layer = "rug",   baseCost = 45,  costStep = 15,  maxCount = 4,  unlockLv = 1, decorScore = 8, desc = "铺在地板与家具下方，自由划分心仪角落" },
@@ -209,6 +218,25 @@ Config.REP_SERVED = 1
 Config.REP_ANGRY = -2
 Config.REP_NO_BOOK = -1
 
+-- ---------------------------------------------------------------- 客流定价档位与日常推广活动
+Config.PRICE_TIERS = {
+    { id = 1, name = "8折引流",  mult = 0.80, traffic = 1.35, tag = "8折 · 客流+35%" },
+    { id = 2, name = "标准定价", mult = 1.00, traffic = 1.00, tag = "原价 · 均衡" },
+    { id = 3, name = "精品溢价", mult = 1.20, traffic = 0.78, tag = "1.2倍 · 客流-22%" },
+}
+
+Config.CAMPAIGNS = {
+    { id = "flyer",   name = "街口传单", short = "传单特惠", badge = "+30%", cost = 40,  traffic = 0.30, rep = 0, tag = "客流+30%" },
+    { id = "reading", name = "畅读特惠", short = "畅读特惠", badge = "+40%", cost = 70,  traffic = 0.40, rep = 1, tag = "客流+40% 碑+1" },
+    { id = "signing", name = "新书签售", short = "新书签售", badge = "+55%", cost = 120, traffic = 0.55, rep = 3, tag = "客流+55% 碑+3" },
+}
+
+-- ---------------------------------------------------------------- 随机事件概率与阈值
+Config.EVENT_OVERDUE_RATE  = 0.16
+Config.EVENT_LOST_RATE     = 0.08
+Config.EVENT_DAMAGE_RATE   = 0.12
+Config.EVENT_INTRADAY_RATE = 0.45
+
 -- ---------------------------------------------------------------- 顾客类型
 Config.CUSTOMER_TYPES = {
     { id = "student",   name = "学生",   weight = 45, budget = 60,
@@ -247,6 +275,38 @@ Config.COLLECT_MILESTONES = {
     { count = 300, sell = 0.25, order = 0.25, desc = "收集300种 售/委+25%" },
 }
 
+-- ---------------------------------------------------------------- 读者公认名著套系羁绊（12 组，严选公认系列）
+Config.BOOK_BONDS = {
+    { id = "four_classics", name = "中国四大名著",     ids = { 1, 6, 7, 8 },       buff = { sell = 0.12 },     desc = "全店书售价 +12%" },
+    { id = "shakespeare_4", name = "莎士比亚四大悲剧", ids = { 105, 119, 120, 121 }, buff = { tip = 0.25 },    desc = "展柜打赏 +25%" },
+    { id = "verne_sea",     name = "凡尔纳海洋三部曲", ids = { 117, 36, 37 },      buff = { spawn = 0.10 },    desc = "进店客流 +10%" },
+    { id = "tolstoy_3",     name = "托尔斯泰三大巨著", ids = { 9, 14, 118 },       buff = { sell = 0.10 },     desc = "全店书售价 +10%" },
+    { id = "homer_2",       name = "荷马史诗双璧",     ids = { 102, 103 },         buff = { tip = 0.15 },      desc = "展柜打赏 +15%" },
+    { id = "history_2",     name = "史学双璧",         ids = { 4, 75 },            buff = { order = 0.15 },    desc = "委托报酬 +15%" },
+    { id = "fengsao_2",     name = "风骚源流",         ids = { 97, 98 },           buff = { rent = 0.15 },     desc = "借阅租金 +15%" },
+    { id = "lidu_2",        name = "诗仙诗圣·李杜",    ids = { 113, 114 },         buff = { tip = 0.15 },      desc = "展柜打赏 +15%" },
+    { id = "suxin_2",       name = "豪放词宗·苏辛",    ids = { 115, 122 },         buff = { sell = 0.08 },     desc = "全店书售价 +8%" },
+    { id = "laozhuang_2",   name = "老庄之道",         ids = { 78, 86 },           buff = { patience = 0.15 }, desc = "顾客耐心 +15%" },
+    { id = "kongmeng_2",    name = "孔孟之道",         ids = { 77, 85 },           buff = { rent = 0.12 },     desc = "借阅租金 +12%" },
+    { id = "alice_2",       name = "爱丽丝奇境双部曲", ids = { 40, 56 },           buff = { drink = 0.15 },    desc = "饮品售价 +15%" },
+}
+
+-- ---------------------------------------------------------------- 双轨藏书里程碑（部数轨 + 孤本轨）
+Config.TITLE_MILESTONES = {
+    { count = 15,  title = "启蒙书屋", sell = 0.05, desc = "全店售价 +5%" },
+    { count = 35,  title = "博雅书斋", rent = 0.10, desc = "借阅租金 +10%" },
+    { count = 60,  title = "万卷藏馆", spawn = 0.10, desc = "进店客流 +10%" },
+    { count = 90,  title = "翰林书阁", tip = 0.25, desc = "展柜打赏 +25%" },
+    { count = 122, title = "传世全馆", sell = 0.20, tip = 0.50, desc = "全收益+20% 打赏+50%" },
+}
+
+Config.RARE_MILESTONES = {
+    { count = 1,  title = "初得孤本", tip = 0.15, desc = "展柜打赏 +15%" },
+    { count = 5,  title = "珍本名家", tip = 0.30, desc = "展柜打赏 +30%" },
+    { count = 12, title = "传世藏家", tip = 0.50, spawn = 0.10, desc = "打赏+50% 客流+10%" },
+    { count = 24, title = "镇馆宗师", tip = 0.80, sell = 0.15, desc = "打赏+80% 售价+15%" },
+}
+
 Config.ORDER_MAX = 3
 Config.ORDER_CLIENTS = {
     { name = "林阿姨", genres = { 1, 4 }, mult = 1.65, rep = 2, days = 2 },
@@ -277,8 +337,15 @@ Config.DECOR_THEMES = {
       wash = { 240, 168, 90 }, washA = 14, bulb = { 255, 208, 120 }, swatch = { 232, 148, 72 } },
 }
 
-Config.NOTICE_VERSION = 6
+Config.NOTICE_VERSION = 7
 Config.NOTICES = {
+    { ver = 7, title = "V20 典藏孤本与名著套系", lines = {
+        "1. 典藏展柜升级重做：专展孤本、不卖不借、可扩容",
+        "2. 展柜孤本提升客流书目分，并触发读者瞻仰打赏",
+        "3. 新增 6 部名著与 12 组公认套系羁绊 + 双轨里程碑",
+        "4. 开启推广活动时，门口自动摆出可交互活动立牌",
+        "5. 精简书架弹窗，借售印章直接盖在上方书封上",
+    } },
     { ver = 6, title = "V17 暖阳手账与星级评定", lines = {
         "1. 全新暖阳欧式手账顶栏与底栏实装",
         "2. 改为 1~5 星书店评定体系",

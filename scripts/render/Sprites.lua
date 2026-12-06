@@ -18,7 +18,7 @@ local floor, sin = math.floor, math.sin
 local BOX_ART = { "box_1", "box_2", "box_3", "box_3", "box_3" }
 local COVER_ART = {}
 local FULL3D_COVERS = {}
-for id = 1, 116 do
+for id = 1, #Config.TITLES do
     COVER_ART[id] = string.format("cover_%02d", id)
     FULL3D_COVERS[id] = true
 end

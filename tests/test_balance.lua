@@ -104,8 +104,13 @@ local function PlayBotStep(strategy)
             end
         end
         local b = Config.BOXES[pickId]
-        if State.data.coins >= b.cost then
-            State.OpenBox(pickId)
+        local c10 = b.cost10 or (b.cost * 10)
+        if State.data.coins >= c10 and inv < 4 then
+            State.OpenBox(pickId, 10)
+        elseif State.data.coins >= b.cost then
+            State.OpenBox(pickId, 1)
+            if State.InvTotal() < 3 and State.data.coins >= b.cost then State.OpenBox(pickId, 1) end
+            if State.InvTotal() < 3 and State.data.coins >= b.cost then State.OpenBox(pickId, 1) end
         end
     end
 end

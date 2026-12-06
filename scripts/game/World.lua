@@ -10,6 +10,7 @@
 local Config = require("game/Config")
 local State = require("game/State")
 local Map = require("game/Map")
+local Events = require("game/Events")
 
 local World = {}
 
@@ -670,8 +671,12 @@ function World.Tap(c, r)
             World.ServeBar()
         end
     elseif kind == "cabinet" then
-        if State.CabinetsUnlocked() then
-            Toast("典藏展柜：收藏家高价收购稀缺书")
+        if State.CabinetSlotActive(ref) then
+            if World.cb.onOpenCabinet then
+                World.cb.onOpenCabinet(ref)
+            else
+                Toast("典藏展柜：专展孤本，提升客流与打赏")
+            end
         end
     end
 end
@@ -695,12 +700,7 @@ end
 
 -- ---------------------------------------------------------------- 顾客
 local function SpawnInterval()
-    local rep = State.data.rep
-    local base = Config.SPAWN_BASE * (1 - rep / 100 * Config.SPAWN_REP_CUT)
-    local lv5 = (State.StoreLevel() >= 5) and Config.LV9_SPAWN_BONUS or 0
-    local furnBoost = math.min(1.2, math.max(0, State.FurnitureUsed() - 3) * (Config.FURN_SPAWN_STEP or 0.05))
-    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign") + lv5) * (1 + State.Bonuses().spawn) * (1 + furnBoost)
-    return base / mult
+    return State.TrafficInfo().interval
 end
 
 local function MaxCustomers()
@@ -738,28 +738,7 @@ end
 local function ChooseBook(cust, intent)
     local ty = cust.type
     local bonus = 0.0
-    -- 收藏家优先逛展柜
-    if ty.id == "collector" and intent == "buy" and State.CabinetsUnlocked() then
-        local bestCab, bestCabScore = nil, -math.huge
-        for ci = 1, Map.CABINET_CAP do
-            local cab = Map.cabinets[ci]
-            if cab then
-                local key = State.data.cabinets[ci]
-                if key and key ~= "" and not World.cabReserved[ci] then
-                    local title, quality = State.BookInfo(key)
-                    if title and quality.id >= ty.minQ then
-                        local p = State.BookPrice(key, true) * (1 + Config.COLLECTOR_BONUS)
-                        if p <= ty.budget then
-                            local sc = quality.id * 4 + (ty.genres[title.genre] or 0) * 2 + math.random()
-                            if sc > bestCabScore then bestCab, bestCabScore = ci, sc end
-                        end
-                    end
-                end
-            end
-        end
-        if bestCab then return bestCab, 1, true end
-    end
-
+    -- 典藏展柜仅作孤本展览、不卖不借；读者从普通书架/展书台挑选
     local bestI, bestS, bestScore = nil, nil, -math.huge
     local cap = State.ShelfCapacity and State.ShelfCapacity() or State.SLOTS_PER_SHELF
     for i = 1, Map.SHELF_CAP do
@@ -963,6 +942,36 @@ local function Spawn()
 end
 World.Spawn = Spawn
 
+local ADMIRE_SAYS = {
+    "孤本镇馆，必打赏！",
+    "这藏品太绝了，赏！",
+    "难得一见的传世孤本！",
+}
+
+local function TryCabinetAdmireTip(cust)
+    local stats = State.CabinetRareStats()
+    if not stats or stats.total <= 0 then return false end
+    local tid = cust and cust.type and cust.type.id
+    local extra = (tid == "collector") and 0.20 or ((tid == "bookworm") and 0.08 or 0)
+    local chance = math.min(0.85, (stats.tipChance or 0) + extra)
+    if math.random() >= chance then return false end
+
+    local amt = math.max(5, math.floor(stats.tipBase * (0.85 + math.random() * 0.40) + 0.5))
+    local tx, ty = (Map.counter and Map.counter.c or 6) + 0.8, (Map.counter and Map.counter.r or 19) - 0.8
+    for ci = 1, Map.CABINET_CAP do
+        local cab = Map.cabinets and Map.cabinets[ci]
+        if cab and State.CabinetFilledCount(ci) > 0 then
+            tx, ty = cab.c + 0.9, cab.r - 0.7
+            break
+        end
+    end
+    World.AddTip(tx, ty, amt)
+    World.AddFloat(cust.x, cust.y - 1.5, "孤本打赏 +¥" .. amt, "gold")
+    SetSay(cust, Pick(ADMIRE_SAYS), 2.5, "cust")
+    return true
+end
+World._TryCabinetAdmireTip = TryCabinetAdmireTip
+
 local function UpdateCustomer(cust, dt)
     local speed = Config.CUSTOMER_SPEED
     if cust.bubble then cust.bubbleT = cust.bubbleT + dt end
@@ -1108,6 +1117,7 @@ local function UpdateCustomer(cust, dt)
                 World.Emit("coin", cust.x, cust.y - 0.6, 3)
                 Sfx("coin", 0.6)
                 SetSay(cust, bought and "太棒了，这本买下！" or "环境真舒服，下次见", 2.2, "cust")
+                TryCabinetAdmireTip(cust)
                 State.AddRep(Config.REP_SERVED)
                 State.CountServed(true)
                 Leave(cust, "happy")
@@ -1159,6 +1169,7 @@ local function CompleteCheckout(head, actor, isManual)
     World.Emit("coin", fx, fy, head.intent == "buy" and 6 or 3)
     Sfx("coin", 0.75)
     head.book = nil
+    TryCabinetAdmireTip(head)
     State.AddRep(Config.REP_SERVED)
     State.CountServed(true)
     Leave(head, "happy")
@@ -1769,6 +1780,11 @@ function World.Update(dt)
         return
     elseif World.phase == "open" then
         d.dayTime = d.dayTime + dt
+        if d.day >= 2 and d.dayTime >= 65 and not d.eventDayTriggered then
+            if Events.TryRollIntraday() then
+                Toast("店里发生突发事件")
+            end
+        end
         if d.dayTime >= Config.DAY_LENGTH then
             d.dayTime = Config.DAY_LENGTH
             World.phase = "closing"

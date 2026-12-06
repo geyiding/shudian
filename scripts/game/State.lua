@@ -13,15 +13,17 @@ State.version = 0
 State.pendingLevelUp = nil -- 刚升级到的等级（Showcase / Hud 读取后消费）
 
 local SHELF_COUNT = 17     -- 最多 14 书架 + 3 展书台
-local CABINET_COUNT = 4    -- 典藏展柜最多 4 席
+local CABINET_COUNT = 4    -- 典藏展柜最多 4 座
 local SEAT_COUNT = 8       -- 阅读桌椅最多 4 组 × 2 席
 local SLOTS_PER_SHELF = 4
 local MAX_SLOTS_PER_SHELF = 12
+local MAX_CAB_SLOTS = 8
 State.SHELF_COUNT = SHELF_COUNT
 State.CABINET_COUNT = CABINET_COUNT
 State.SEAT_COUNT = SEAT_COUNT
 State.SLOTS_PER_SHELF = SLOTS_PER_SHELF
 State.MAX_SLOTS_PER_SHELF = MAX_SLOTS_PER_SHELF
+State.MAX_CAB_SLOTS = MAX_CAB_SLOTS
 
 local function Touch()
     State.version = State.version + 1
@@ -178,15 +180,23 @@ end
 -- ---------------------------------------------------------------- 缓存加成（随 State.version 懒算，零分配）
 local bonusCache = {
     ver = -1,
-    sell = 0, rent = 0, drink = 0, seat = 0, spawn = 0, patience = 0, order = 0,
+    sell = 0, rent = 0, drink = 0, seat = 0, spawn = 0, patience = 0, order = 0, tip = 0,
     genreUnlocked = {},
     genreCounts = {},
     titleCounts = {},
     titleTotal = {},
     genreGoal = {},
     collected = 0,
+    uniqueTitles = 0,
+    uniqueRare = 0,
     totalEntries = #Config.TITLES * #Config.QUALITIES,
-    milestoneDesc = "收集30种 售/委+5%",
+    bondUnlocked = {},
+    bondRare = {},
+    bondCounts = {},
+    bondUnlockedTotal = 0,
+    titleMsIdx = 0,
+    rareMsIdx = 0,
+    milestoneDesc = "收齐15部 售价+5%",
 }
 for g = 1, #Config.GENRES do
     bonusCache.titleTotal[g] = 0
@@ -200,6 +210,7 @@ for g = 1, #Config.GENRES do
 end
 
 local seenTitles = {}
+local seenRareTitles = {}
 function State.ActiveDecor()
     local d = State.data
     local id = d and d.decor and d.decor.active or "classic"
@@ -212,30 +223,40 @@ function State.Bonuses()
     if bonusCache.ver == State.version then return bonusCache end
     bonusCache.ver = State.version
     bonusCache.sell, bonusCache.rent, bonusCache.drink = 0.0, 0.0, 0.0
-    bonusCache.seat, bonusCache.spawn, bonusCache.patience, bonusCache.order = 0.0, 0.0, 0.0, 0.0
+    bonusCache.seat, bonusCache.spawn, bonusCache.patience, bonusCache.order, bonusCache.tip = 0.0, 0.0, 0.0, 0.0, 0.0
     for g = 1, #Config.GENRES do
         bonusCache.genreUnlocked[g] = false
         bonusCache.genreCounts[g] = 0
         bonusCache.titleCounts[g] = 0
     end
-    for i = 1, #Config.TITLES do seenTitles[i] = false end
+    for i = 1, #Config.TITLES do
+        seenTitles[i] = false
+        seenRareTitles[i] = false
+    end
 
-    local totalCollected = 0
+    local totalCollected, uTitles, uRare = 0, 0, 0
     for k, v in pairs(d.collection) do
         if v == true then
-            local t = State.ParseKey(k)
+            local t, q = State.ParseKey(k)
             local ti = t and Config.TITLES[t]
             if ti then
                 totalCollected = totalCollected + 1
                 bonusCache.genreCounts[ti.genre] = bonusCache.genreCounts[ti.genre] + 1
                 if not seenTitles[t] then
                     seenTitles[t] = true
+                    uTitles = uTitles + 1
                     bonusCache.titleCounts[ti.genre] = bonusCache.titleCounts[ti.genre] + 1
+                end
+                if q == Config.Q_RARE and not seenRareTitles[t] then
+                    seenRareTitles[t] = true
+                    uRare = uRare + 1
                 end
             end
         end
     end
     bonusCache.collected = totalCollected
+    bonusCache.uniqueTitles = uTitles
+    bonusCache.uniqueRare = uRare
 
     for g, gb in pairs(Config.GENRE_BONUSES) do
         local goal = bonusCache.genreGoal[g] or (bonusCache.titleTotal[g] or 4)
@@ -245,16 +266,70 @@ function State.Bonuses()
         end
     end
 
-    local bestM = nil
-    for _, ms in ipairs(Config.COLLECT_MILESTONES) do
-        if totalCollected >= ms.count then bestM = ms end
+    -- 12 组公认名著套系羁绊
+    local unlockedBonds = 0
+    if Config.BOOK_BONDS then
+        for bi, bd in ipairs(Config.BOOK_BONDS) do
+            local cnt, rareCnt = 0, 0
+            local need = #bd.ids
+            for _, tid in ipairs(bd.ids) do
+                if seenTitles[tid] then cnt = cnt + 1 end
+                if seenRareTitles[tid] then rareCnt = rareCnt + 1 end
+            end
+            bonusCache.bondCounts[bi] = cnt
+            local isOn = (cnt >= need)
+            bonusCache.bondUnlocked[bi] = isOn
+            bonusCache.bondRare[bi] = (rareCnt >= need)
+            if isOn then
+                unlockedBonds = unlockedBonds + 1
+                if bd.buff then
+                    for bKey, bVal in pairs(bd.buff) do
+                        bonusCache[bKey] = (bonusCache[bKey] or 0) + bVal
+                    end
+                end
+            end
+        end
     end
-    if bestM then
-        bonusCache.sell = bonusCache.sell + (bestM.sell or 0)
-        bonusCache.order = bonusCache.order + (bestM.order or 0)
-        bonusCache.milestoneDesc = bestM.desc
+    bonusCache.bondUnlockedTotal = unlockedBonds
+
+    -- 双轨藏书里程碑：部数轨 + 孤本轨
+    local bestTIdx, bestTM = 0, nil
+    if Config.TITLE_MILESTONES then
+        for idx, ms in ipairs(Config.TITLE_MILESTONES) do
+            if uTitles >= ms.count then
+                bestTIdx, bestTM = idx, ms
+            end
+        end
+    end
+    bonusCache.titleMsIdx = bestTIdx
+    if bestTM then
+        bonusCache.sell  = bonusCache.sell  + (bestTM.sell  or 0)
+        bonusCache.rent  = bonusCache.rent  + (bestTM.rent  or 0)
+        bonusCache.spawn = bonusCache.spawn + (bestTM.spawn or 0)
+        bonusCache.tip   = bonusCache.tip   + (bestTM.tip   or 0)
+    end
+
+    local bestRIdx, bestRM = 0, nil
+    if Config.RARE_MILESTONES then
+        for idx, ms in ipairs(Config.RARE_MILESTONES) do
+            if uRare >= ms.count then
+                bestRIdx, bestRM = idx, ms
+            end
+        end
+    end
+    bonusCache.rareMsIdx = bestRIdx
+    if bestRM then
+        bonusCache.tip   = bonusCache.tip   + (bestRM.tip   or 0)
+        bonusCache.spawn = bonusCache.spawn + (bestRM.spawn or 0)
+        bonusCache.sell  = bonusCache.sell  + (bestRM.sell  or 0)
+    end
+
+    if bestTM then
+        bonusCache.milestoneDesc = bestTM.title .. " · " .. bestTM.desc
+    elseif bestRM then
+        bonusCache.milestoneDesc = bestRM.title .. " · " .. bestRM.desc
     else
-        bonusCache.milestoneDesc = "收集30种 售/委+5%"
+        bonusCache.milestoneDesc = "收齐15部 售价+5%"
     end
 
     local dec = State.ActiveDecor()
@@ -272,7 +347,27 @@ function State.Bonuses()
     return bonusCache
 end
 
-function State.BookPrice(key, inCabinet)
+function State.PriceTier()
+    local d = State.data
+    local t = d and tonumber(d.priceTier) or 2
+    return Clamp(math.floor(t), 1, #Config.PRICE_TIERS)
+end
+
+function State.PriceTierDef()
+    return Config.PRICE_TIERS[State.PriceTier()] or Config.PRICE_TIERS[2]
+end
+
+function State.SetPriceTier(tier)
+    local d = State.data
+    if not d then return false, nil end
+    local id = Clamp(math.floor(tonumber(tier) or 2), 1, #Config.PRICE_TIERS)
+    if d.priceTier == id then return true, Config.PRICE_TIERS[id] end
+    d.priceTier = id
+    Touch()
+    return true, Config.PRICE_TIERS[id]
+end
+
+function State.BaseBookPrice(key, inCabinet)
     local title, quality = State.BookInfo(key)
     if not title then return 0 end
     local sellBonus = State.Bonuses().sell
@@ -280,12 +375,20 @@ function State.BookPrice(key, inCabinet)
     return math.floor(title.base * quality.mult * (1 + sellBonus) * cabMult + 0.5)
 end
 
+function State.BookPrice(key, inCabinet)
+    local base = State.BaseBookPrice(key, inCabinet)
+    if base <= 0 then return 0 end
+    local mult = State.PriceTierDef().mult or 1
+    return math.max(1, math.floor(base * mult + 0.5))
+end
+
 function State.RentFee(key)
     local title, quality = State.BookInfo(key)
     if not title then return 0 end
     local base = math.floor(title.base * quality.mult + 0.5)
     local rentBonus = State.Bonuses().rent
-    return math.max(Config.RENT_MIN, math.floor(base * Config.RENT_RATE * (1 + rentBonus) + 0.5))
+    local tierMult = State.PriceTierDef().mult or 1
+    return math.max(Config.RENT_MIN, math.floor(base * Config.RENT_RATE * (1 + rentBonus) * tierMult + 0.5))
 end
 
 function State.DrinkPrice(drinkId)
@@ -367,12 +470,17 @@ function State.NewData()
         inventory = {},
         shelves = {},
         shelfMarks = {},
-        cabinets = { "", "", "", "" },
+        cabinets = {
+            { "", "", "", "", "", "", "", "" },
+            { "", "", "", "", "", "", "", "" },
+            { "", "", "", "", "", "", "", "" },
+            { "", "", "", "", "", "", "", "" },
+        },
         shelfMode = {},
         rentals = {},
         bookLog = {},
         nextLogId = 1,
-        upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0, shelfCap = 0 },
+        upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0, shelfCap = 0, cabinetCap = 0 },
         staffDuty = { cashier = true, barista = true },
         pity = { [3] = 0, [4] = 0, [5] = 0 },
         zones = { front = true },
@@ -386,11 +494,18 @@ function State.NewData()
         stats = { earned = 0, sold = 0, rented = 0, drinks = 0, boxes = 0, served = 0, orders = 0 },
         today = EmptyToday(Config.START_REP),
         orders = {},
+        mall = { day = 0, items = {} },
         decor = { owned = { classic = true }, active = "classic" },
         readNoticeVer = 0,
         redeemed = {},
         dayHistory = {},
         bestRev = 0,
+        priceTier = 2,
+        campaign = nil,
+        serviceHist = {},
+        pendingEvents = {},
+        eventDayTriggered = false,
+        eventTrafficCut = 0,
     }
     for i = 1, SHELF_COUNT do
         local slots = {}
@@ -489,10 +604,26 @@ function State.Load(tbl)
 
     if type(tbl.cabinets) == "table" then
         for i = 1, CABINET_COUNT do
-            local k = tbl.cabinets[i]
-            local _, q = State.BookInfo(k)
-            if q and q.id >= Config.Q_HARD then
-                d.cabinets[i] = k
+            local src = tbl.cabinets[i]
+            if type(src) == "string" and src ~= "" then
+                local _, q = State.BookInfo(src)
+                if q and q.id == Config.Q_RARE then
+                    d.cabinets[i][1] = src
+                elseif q then
+                    d.inventory[src] = (d.inventory[src] or 0) + 1
+                end
+            elseif type(src) == "table" then
+                for s = 1, MAX_CAB_SLOTS do
+                    local k = src[s]
+                    if type(k) == "string" and k ~= "" then
+                        local _, q = State.BookInfo(k)
+                        if q and q.id == Config.Q_RARE then
+                            d.cabinets[i][s] = k
+                        elseif q then
+                            d.inventory[k] = (d.inventory[k] or 0) + 1
+                        end
+                    end
+                end
             end
         end
     end
@@ -558,6 +689,9 @@ function State.Load(tbl)
             if tbl.upgrades[up.id] ~= nil then
                 d.upgrades[up.id] = Clamp(int(tbl.upgrades[up.id], 0), 0, #up.costs)
             end
+        end
+        if tbl.upgrades.cabinetCap ~= nil then
+            d.upgrades.cabinetCap = Clamp(int(tbl.upgrades.cabinetCap, 0), 0, #(Config.CABINET_UPGRADE_COSTS or { 350, 900, 2200 }))
         end
         -- v1 / v2 -> v3 迁移：upgrades.speed 转入三项员工培训 min(旧等级+1, 上限)，删除 clerk
         if srcVer < 3 and tbl.upgrades.speed ~= nil then
@@ -791,6 +925,63 @@ function State.Load(tbl)
         end
     end
 
+    d.mall = { day = 0, items = {} }
+    if type(tbl.mall) == "table" and type(tbl.mall.items) == "table" then
+        d.mall.day = math.max(0, int(tbl.mall.day, 0))
+        for _, mi in ipairs(tbl.mall.items) do
+            if type(mi) == "table" and State.BookInfo(mi.key) and type(mi.price) == "number" and mi.price > 0 then
+                local p = math.max(Config.MALL_MIN_PRICE or 50, math.floor(mi.price))
+                local disc = int(mi.discount, 100)
+                if disc >= 100 and p >= State.BaseBookPrice(mi.key) * 2 then
+                    d.mall.items[#d.mall.items + 1] = {
+                        key = mi.key,
+                        price = p,
+                        origPrice = p,
+                        discount = 100,
+                        bought = mi.bought == true,
+                    }
+                    if #d.mall.items >= (Config.MALL_SIZE or 6) then break end
+                end
+            end
+        end
+    end
+
+    d.priceTier = Clamp(int(tbl.priceTier, 2), 1, #Config.PRICE_TIERS)
+    if type(tbl.campaign) == "string" and Config.Find(Config.CAMPAIGNS, tbl.campaign) then
+        d.campaign = tbl.campaign
+    else
+        d.campaign = nil
+    end
+    d.serviceHist = {}
+    if type(tbl.serviceHist) == "table" then
+        for _, v in ipairs(tbl.serviceHist) do
+            if type(v) == "number" then
+                d.serviceHist[#d.serviceHist + 1] = (v >= 0.5) and 1 or 0
+                if #d.serviceHist >= 16 then break end
+            end
+        end
+    end
+    d.pendingEvents = {}
+    if type(tbl.pendingEvents) == "table" then
+        for _, ev in ipairs(tbl.pendingEvents) do
+            if type(ev) == "table" and type(ev.kind) == "string" then
+                d.pendingEvents[#d.pendingEvents + 1] = {
+                    kind = ev.kind,
+                    key = type(ev.key) == "string" and ev.key or nil,
+                    who = type(ev.who) == "string" and ev.who or nil,
+                    shelfId = tonumber(ev.shelfId),
+                    slot = tonumber(ev.slot),
+                    rentalId = tonumber(ev.rentalId),
+                    day = int(ev.day, d.day),
+                    basePrice = tonumber(ev.basePrice),
+                }
+                if #d.pendingEvents >= 5 then break end
+            end
+        end
+    end
+    d.eventDayTriggered = (tbl.eventDayTriggered == true)
+    d.eventTrafficCut = Clamp(num(tbl.eventTrafficCut, 0), 0, 0.5)
+
     State.data = d
     State.pendingLevelUp = nil
     Map.ApplyLayout(d.layout, d.zones)
@@ -813,7 +1004,20 @@ function State.Serialize(extraBooks)
         end
         shelves[i] = row
     end
-    local cabinets = { d.cabinets[1], d.cabinets[2], d.cabinets[3], d.cabinets[4] }
+    local cabinets = {}
+    for i = 1, CABINET_COUNT do
+        local row = {}
+        local src = d.cabinets and d.cabinets[i]
+        if type(src) == "table" then
+            for s = 1, MAX_CAB_SLOTS do row[s] = src[s] or "" end
+        elseif type(src) == "string" then
+            row[1] = src
+            for s = 2, MAX_CAB_SLOTS do row[s] = "" end
+        else
+            for s = 1, MAX_CAB_SLOTS do row[s] = "" end
+        end
+        cabinets[i] = row
+    end
     local shelfMode = {}
     for i, m in pairs(d.shelfMode or {}) do
         shelfMode[tostring(i)] = m
@@ -883,6 +1087,13 @@ function State.Serialize(extraBooks)
     for k, n in pairs(d.furnitureBag or {}) do
         if n and n > 0 then bagCopy[k] = n end
     end
+    local mallItems = {}
+    for i, mi in ipairs(d.mall and d.mall.items or {}) do
+        mallItems[i] = {
+            key = mi.key, price = mi.price, origPrice = mi.origPrice,
+            discount = mi.discount, bought = mi.bought == true,
+        }
+    end
     return {
         version = Config.SAVE_VERSION,
         savedAt = d.savedAt,
@@ -922,11 +1133,18 @@ function State.Serialize(extraBooks)
         stats = stats,
         today = today,
         orders = orders,
+        mall = { day = d.mall and d.mall.day or 0, items = mallItems },
         decor = { owned = decorOwned, active = d.decor and d.decor.active or "classic" },
         readNoticeVer = d.readNoticeVer or 0,
         redeemed = redeemed,
         dayHistory = hist,
         bestRev = d.bestRev or 0,
+        priceTier = d.priceTier or 2,
+        campaign = d.campaign,
+        serviceHist = d.serviceHist or {},
+        pendingEvents = d.pendingEvents or {},
+        eventDayTriggered = d.eventDayTriggered == true,
+        eventTrafficCut = d.eventTrafficCut or 0,
     }
 end
 
@@ -976,7 +1194,219 @@ function State.CountServed(ok)
     else
         d.today.lost = d.today.lost + 1
     end
+    d.serviceHist = d.serviceHist or {}
+    d.serviceHist[#d.serviceHist + 1] = ok and 1 or 0
+    if #d.serviceHist > 16 then
+        table.remove(d.serviceHist, 1)
+    end
     Touch()
+end
+
+function State.ServiceScore()
+    local d = State.data
+    local hist = d and d.serviceHist
+    if not hist or #hist == 0 then return 0.85 end
+    local sum = 0
+    for i = 1, #hist do sum = sum + hist[i] end
+    return sum / #hist
+end
+
+function State.ActiveCampaign()
+    local d = State.data
+    if not d or not d.campaign then return nil end
+    return Config.Find(Config.CAMPAIGNS, d.campaign)
+end
+
+function State.StartCampaign(id)
+    local d = State.data
+    if not d then return false, "未开档" end
+    if d.campaign then return false, "今日已举办推广活动" end
+    local c = Config.Find(Config.CAMPAIGNS, id)
+    if not c then return false, "无效活动" end
+    if not State.Spend(c.cost) then return false, "金币不足" end
+    d.campaign = id
+    if (c.rep or 0) > 0 then
+        State.AddRep(c.rep)
+    end
+    Touch()
+    return true, c
+end
+
+local _tGenre = {}
+local _tTitle = {}
+local trafficCache = {
+    ver = -1,
+    day = -1,
+    uniqueGenres = 0,
+    uniqueTitles = 0,
+    mBooks = 1,
+    mService = 1,
+    mDecor = 1,
+    mPrice = 1,
+    campBonus = 0,
+    signBonus = 0,
+    furnBoost = 0,
+    eventCut = 1,
+    totalMult = 1,
+    interval = 8.4,
+    multStr = "1.00x",
+    booksStr = "1.00x",
+    servStr = "85%",
+    decorStr = "1.00x",
+    priceStr = "1.00x",
+    campStr = "未开",
+}
+
+local _tCabRare = {}
+local cabRareCache = {
+    ver = -1,
+    total = 0,
+    unique = 0,
+    bookTrafficBonus = 0,
+    tipChance = 0,
+    tipMult = 1,
+    tipBase = 12,
+    summaryStr = "展孤本 0 本 · 打赏未激活",
+    tipPctStr = "0%",
+    trafficStr = "+0.00x",
+}
+
+function State.CabinetRareStats()
+    local d = State.data
+    if not d then return cabRareCache end
+    if cabRareCache.ver == State.version then return cabRareCache end
+    cabRareCache.ver = State.version
+
+    for k in pairs(_tCabRare) do _tCabRare[k] = nil end
+    local total, unique = 0, 0
+    local cap = State.CabinetCapacity()
+    for i = 1, CABINET_COUNT do
+        if State.CabinetSlotActive(i) then
+            for s = 1, cap do
+                local k = State.CabinetSlot(i, s)
+                if k and k ~= "" then
+                    local ti, q = State.BookInfo(k)
+                    if ti and q and q.id == Config.Q_RARE then
+                        total = total + 1
+                        if not _tCabRare[ti.id] then
+                            _tCabRare[ti.id] = true
+                            unique = unique + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local bookBonus = math.min(0.55, unique * 0.06)
+    local tipChance = (total > 0) and math.min(0.65, 0.12 + unique * 0.05) or 0
+    local bn = State.Bonuses()
+    local tipMult = State.CabinetTipMult() * (1 + (bn.tip or 0))
+    local tipBase = (12 + unique * 6) * tipMult
+
+    cabRareCache.total = total
+    cabRareCache.unique = unique
+    cabRareCache.bookTrafficBonus = bookBonus
+    cabRareCache.tipChance = tipChance
+    cabRareCache.tipMult = tipMult
+    cabRareCache.tipBase = tipBase
+    cabRareCache.tipPctStr = math.floor(tipChance * 100 + 0.5) .. "%"
+    cabRareCache.trafficStr = "+" .. string.format("%.2f", bookBonus) .. "x"
+    if total > 0 then
+        cabRareCache.summaryStr = string.format("全馆展孤本 %d 本 · 赏率 %s · 书目 %s", total, cabRareCache.tipPctStr, cabRareCache.trafficStr)
+    else
+        cabRareCache.summaryStr = "放入 Q6 孤本即可激活客流与打赏加成"
+    end
+    return cabRareCache
+end
+
+function State.TrafficInfo()
+    local d = State.data
+    if not d then return trafficCache end
+    if trafficCache.ver == State.version and trafficCache.day == d.day then
+        return trafficCache
+    end
+    trafficCache.ver = State.version
+    trafficCache.day = d.day
+
+    for k in pairs(_tGenre) do _tGenre[k] = nil end
+    for k in pairs(_tTitle) do _tTitle[k] = nil end
+    local uGenres, uTitles = 0, 0
+    local cap = State.ShelfCapacity()
+    for i = 1, SHELF_COUNT do
+        if State.ShelfUnlocked(i) and d.shelves and d.shelves[i] then
+            for s = 1, cap do
+                local k = d.shelves[i][s]
+                if k and k ~= "" then
+                    local ti = State.BookInfo(k)
+                    if ti then
+                        if not _tTitle[ti.id] then _tTitle[ti.id] = true; uTitles = uTitles + 1 end
+                        if not _tGenre[ti.genre] then _tGenre[ti.genre] = true; uGenres = uGenres + 1 end
+                    end
+                end
+            end
+        end
+    end
+    local cabCap = State.CabinetCapacity()
+    for i = 1, CABINET_COUNT do
+        if State.CabinetSlotActive(i) then
+            for s = 1, cabCap do
+                local k = State.CabinetSlot(i, s)
+                if k and k ~= "" then
+                    local ti = State.BookInfo(k)
+                    if ti then
+                        if not _tTitle[ti.id] then _tTitle[ti.id] = true; uTitles = uTitles + 1 end
+                        if not _tGenre[ti.genre] then _tGenre[ti.genre] = true; uGenres = uGenres + 1 end
+                    end
+                end
+            end
+        end
+    end
+
+    local rareStats = State.CabinetRareStats()
+    local servScore = State.ServiceScore()
+    local mBooks = Clamp(0.55 + uGenres * 0.10 + math.min(12, uTitles) * 0.021 + rareStats.bookTrafficBonus, 0.55, 1.85)
+    local mService = Clamp(0.65 + servScore * 0.45
+        + (State.CashierOnDuty() and 0.08 or 0)
+        + (State.BaristaOnDuty() and 0.07 or 0), 0.65, 1.25)
+    local decorThemeBonus = (d.decor and d.decor.active and d.decor.active ~= "classic") and 0.10 or 0
+    local mDecor = Clamp(0.85 + math.min(0.35, State.DecorScore() * 0.004) + decorThemeBonus, 0.85, 1.30)
+    local mPrice = State.PriceTierDef().traffic or 1.00
+    local camp = State.ActiveCampaign()
+    local campBonus = camp and (camp.traffic or 0) or 0
+    local lv5 = (State.StoreLevel() >= 5) and Config.LV9_SPAWN_BONUS or 0
+    local signBonus = Config.SIGN_FACTOR * State.Level("sign") + lv5
+    local furnBoost = math.min(0.60, math.max(0, State.FurnitureUsed() - 3) * (Config.FURN_SPAWN_STEP or 0.05))
+    local eventCut = Clamp(1 - (d.eventTrafficCut or 0), 0.50, 1.00)
+
+    local totalMult = Clamp(
+        mBooks * mService * mDecor * mPrice
+        * (1 + campBonus + signBonus + (State.Bonuses().spawn or 0) + furnBoost)
+        * eventCut,
+        0.35, 3.80
+    )
+    local repBase = Config.SPAWN_BASE * (1 - (d.rep or 0) / 100 * Config.SPAWN_REP_CUT)
+    local interval = Clamp(repBase / totalMult, 1.6, 16.0)
+
+    trafficCache.uniqueGenres = uGenres
+    trafficCache.uniqueTitles = uTitles
+    trafficCache.mBooks = mBooks
+    trafficCache.mService = mService
+    trafficCache.mDecor = mDecor
+    trafficCache.mPrice = mPrice
+    trafficCache.campBonus = campBonus
+    trafficCache.signBonus = signBonus
+    trafficCache.furnBoost = furnBoost
+    trafficCache.eventCut = eventCut
+    trafficCache.totalMult = totalMult
+    trafficCache.interval = interval
+    trafficCache.multStr = string.format("%.2fx", totalMult)
+    trafficCache.booksStr = string.format("%.2fx", mBooks)
+    trafficCache.servStr = math.floor(servScore * 100 + 0.5) .. "%"
+    trafficCache.decorStr = string.format("%.2fx", mDecor)
+    trafficCache.priceStr = string.format("%.2fx", mPrice)
+    trafficCache.campStr = (campBonus > 0) and ("+" .. math.floor(campBonus * 100 + 0.5) .. "%") or "未开"
+    return trafficCache
 end
 
 function State.OfflineLimit()
@@ -1050,15 +1480,59 @@ function State.CabinetsUnlocked()
     return false
 end
 
+function State.CabinetCapacity()
+    local caps = Config.CABINET_CAPS or { 2, 4, 6, 8 }
+    return caps[Clamp(State.Level("cabinetCap") + 1, 1, #caps)]
+end
+
+function State.CabinetTipMult()
+    local mults = Config.CABINET_TIP_MULTS or { 1.0, 1.25, 1.55, 2.0 }
+    return mults[Clamp(State.Level("cabinetCap") + 1, 1, #mults)]
+end
+
+function State.CabinetUpgradeCost()
+    local costs = Config.CABINET_UPGRADE_COSTS or { 350, 900, 2200 }
+    return costs[State.Level("cabinetCap") + 1]
+end
+
+function State.UpgradeCabinet()
+    local cost = State.CabinetUpgradeCost()
+    if not cost then return false, "展柜已升至满级" end
+    if not State.Spend(cost) then return false, "金币不足" end
+    State.data.upgrades.cabinetCap = State.Level("cabinetCap") + 1
+    Touch()
+    return true
+end
+
+function State.CabinetSlot(cabId, slotIdx)
+    local d = State.data
+    local row = d and d.cabinets and d.cabinets[cabId]
+    if type(row) == "string" then
+        return (slotIdx == 1) and row or ""
+    end
+    return (type(row) == "table" and row[slotIdx]) or ""
+end
+
 function State.CabinetSlotActive(i)
     return Map.cabinets and Map.cabinets[i] ~= nil
 end
 
-function State.CabinetFilledCount()
+function State.CabinetFilledCount(cabId)
+    local cap = State.CabinetCapacity()
     local n = 0
+    if cabId then
+        if State.CabinetSlotActive(cabId) then
+            for s = 1, cap do
+                if State.CabinetSlot(cabId, s) ~= "" then n = n + 1 end
+            end
+        end
+        return n
+    end
     for i = 1, CABINET_COUNT do
-        if State.CabinetSlotActive(i) and State.data.cabinets[i] and State.data.cabinets[i] ~= "" then
-            n = n + 1
+        if State.CabinetSlotActive(i) then
+            for s = 1, cap do
+                if State.CabinetSlot(i, s) ~= "" then n = n + 1 end
+            end
         end
     end
     return n
@@ -1240,10 +1714,18 @@ function State.StoreFurniture(uid)
             end
         end
     elseif it.type == "cabinet" and it.bindId then
-        local k = d.cabinets[it.bindId]
-        if k and k ~= "" then
-            State.InvAdd(k, 1)
-            d.cabinets[it.bindId] = ""
+        local cab = d.cabinets[it.bindId]
+        if type(cab) == "table" then
+            for s = 1, MAX_CAB_SLOTS do
+                if cab[s] and cab[s] ~= "" then
+                    State.InvAdd(cab[s], 1)
+                    cab[s] = ""
+                    returnedBooks = returnedBooks + 1
+                end
+            end
+        elseif type(cab) == "string" and cab ~= "" then
+            State.InvAdd(cab, 1)
+            d.cabinets[it.bindId] = { "", "", "", "", "", "", "", "" }
             returnedBooks = returnedBooks + 1
         end
     end
@@ -1618,15 +2100,7 @@ function State.BooksOnShelves()
 end
 
 function State.BooksOnCabinets()
-    local d = State.data
-    if not d or not d.cabinets then return 0 end
-    local n = 0
-    for i = 1, CABINET_COUNT do
-        if State.CabinetSlotActive(i) and d.cabinets[i] and d.cabinets[i] ~= "" then
-            n = n + 1
-        end
-    end
-    return n
+    return State.CabinetFilledCount()
 end
 
 function State.BooksInStore()
@@ -1754,41 +2228,72 @@ function State.FillShelf(i, maxTake, force)
     return placed
 end
 
--- ---------------------------------------------------------------- 展柜（V4 典藏室）
-function State.PlaceInCabinet(key, preferSlot)
-    if not State.CabinetsUnlocked() then return nil, "请先购买并摆放「典藏展柜」" end
-    local _, q = State.BookInfo(key)
-    if not q or q.id < Config.Q_HARD then return nil, "展柜仅陈列精装及以上" end
-    if (State.data.inventory[key] or 0) <= 0 then return nil, "库存不足" end
+-- ---------------------------------------------------------------- 展柜（V20 孤本永展：不卖不借，升客流书目并触发瞻仰打赏）
+local function EnsureCabRow(cabId)
     local cabs = State.data.cabinets
-    local slot = nil
-    if preferSlot and State.CabinetSlotActive(preferSlot) and cabs[preferSlot] == "" then
-        slot = preferSlot
-    else
-        for i = 1, CABINET_COUNT do
-            if State.CabinetSlotActive(i) and cabs[i] == "" then slot = i break end
-        end
+    local row = cabs[cabId]
+    if type(row) ~= "table" then
+        local prev = (type(row) == "string") and row or ""
+        row = { prev, "", "", "", "", "", "", "" }
+        cabs[cabId] = row
     end
-    if not slot then return nil, "展柜已满" end
-    State.InvRemove(key)
-    cabs[slot] = key
-    Touch()
-    return slot
+    return row
 end
 
-function State.TakeFromCabinet(slot)
-    local cabs = State.data.cabinets
-    local key = cabs[slot]
+function State.PlaceInCabinet(key, preferCab, preferSlot)
+    if not State.CabinetsUnlocked() then return nil, "请先购买并摆放「典藏展柜」" end
+    local _, q = State.BookInfo(key)
+    if not q or q.id < Config.Q_RARE then return nil, "展柜仅限陈列孤本" end
+    if (State.data.inventory[key] or 0) <= 0 then return nil, "库存不足" end
+    local cap = State.CabinetCapacity()
+    local targetCab, targetSlot = nil, nil
+    if preferCab and State.CabinetSlotActive(preferCab) then
+        local row = EnsureCabRow(preferCab)
+        if preferSlot and preferSlot >= 1 and preferSlot <= cap and (row[preferSlot] or "") == "" then
+            targetCab, targetSlot = preferCab, preferSlot
+        else
+            for s = 1, cap do
+                if (row[s] or "") == "" then targetCab, targetSlot = preferCab, s break end
+            end
+        end
+    end
+    if not targetCab then
+        for i = 1, CABINET_COUNT do
+            if State.CabinetSlotActive(i) then
+                local row = EnsureCabRow(i)
+                for s = 1, cap do
+                    if (row[s] or "") == "" then targetCab, targetSlot = i, s break end
+                end
+                if targetCab then break end
+            end
+        end
+    end
+    if not targetCab then return nil, "展柜席位已满，可点击升级扩容" end
+    State.InvRemove(key)
+    EnsureCabRow(targetCab)[targetSlot] = key
+    Touch()
+    return targetCab, targetSlot
+end
+
+function State.TakeFromCabinet(cabId, slotIdx)
+    slotIdx = slotIdx or 1
+    local key = State.CabinetSlot(cabId, slotIdx)
     if not key or key == "" then return nil end
-    cabs[slot] = ""
+    EnsureCabRow(cabId)[slotIdx] = ""
     State.InvAdd(key, 1)
+    Touch()
     return key
 end
 
 function State.HasFreeCabinet()
     if not State.CabinetsUnlocked() then return false end
+    local cap = State.CabinetCapacity()
     for i = 1, CABINET_COUNT do
-        if State.CabinetSlotActive(i) and State.data.cabinets[i] == "" then return true end
+        if State.CabinetSlotActive(i) then
+            for s = 1, cap do
+                if State.CabinetSlot(i, s) == "" then return true end
+            end
+        end
     end
     return false
 end
@@ -1933,44 +2438,81 @@ function State.RentBook(key, days, borrowerName, shelfId, slot)
     return got, dur
 end
 
-function State.ProcessReturns()
+local eventRollerFn = nil
+function State.SetEventRoller(fn)
+    eventRollerFn = fn
+end
+
+function State.ClearRentalMark(shelfId, slot, rentalId, key)
     local d = State.data
+    if not d then return end
+    if shelfId and slot and d.shelfMarks and d.shelfMarks[shelfId] then
+        local m = d.shelfMarks[shelfId][slot]
+        if m and m.status == "rented" and (m.rentalId == rentalId or m.key == key) then
+            d.shelfMarks[shelfId][slot] = nil
+        end
+    end
+    if rentalId and d.bookLog then
+        for _, lg in ipairs(d.bookLog) do
+            if lg.id == rentalId then
+                lg.returned = true
+                break
+            end
+        end
+    end
+end
+
+function State.RestoreBookFromRental(key, shelfId, slot, rentalId, who)
+    local d = State.data
+    if not d or not key then return end
     local cap = State.ShelfCapacity()
+    State.ClearRentalMark(shelfId, slot, rentalId, key)
+    if shelfId and slot and slot <= cap and State.ShelfUnlocked(shelfId)
+        and d.shelves[shelfId][slot] == ""
+        and not (d.shelfMarks and d.shelfMarks[shelfId] and d.shelfMarks[shelfId][slot]) then
+        d.shelves[shelfId][slot] = key
+    else
+        State.InvAdd(key, 1)
+    end
+    PushBookLog({
+        act = "return",
+        k = key,
+        day = d.day,
+        who = (who and who ~= "") and who or "到店读者",
+        price = 0,
+        shelfId = shelfId,
+        slot = slot,
+    })
+    Touch()
+end
+
+function State.ExtendRental(ev, extraDays)
+    local d = State.data
+    if not d or not ev or not ev.key then return end
+    d.rentals = d.rentals or {}
+    d.rentals[#d.rentals + 1] = {
+        id = ev.rentalId,
+        k = ev.key,
+        d = (d.day or 1) + (extraDays or 1),
+        shelfId = ev.shelfId,
+        slot = ev.slot,
+        who = ev.who,
+    }
+    Touch()
+end
+
+function State.ProcessReturns(allowEvents)
+    local d = State.data
     local kept, n = {}, 0
+    local rolledEvent = false
     for _, r in ipairs(d.rentals) do
         if r.d <= d.day then
-            if r.shelfId and r.slot and d.shelfMarks and d.shelfMarks[r.shelfId] then
-                local m = d.shelfMarks[r.shelfId][r.slot]
-                if m and m.status == "rented" and (m.rentalId == r.id or m.key == r.k) then
-                    d.shelfMarks[r.shelfId][r.slot] = nil
-                end
-            end
-            -- 原书架位空着且无其他印记时直接放回原书架格，否则收入库存
-            if r.shelfId and r.slot and r.slot <= cap and State.ShelfUnlocked(r.shelfId)
-                and d.shelves[r.shelfId][r.slot] == ""
-                and not (d.shelfMarks and d.shelfMarks[r.shelfId] and d.shelfMarks[r.shelfId][r.slot]) then
-                d.shelves[r.shelfId][r.slot] = r.k
+            if allowEvents ~= false and eventRollerFn and not rolledEvent and d.day >= 2 and eventRollerFn(r, d.day) then
+                rolledEvent = true
             else
-                State.InvAdd(r.k, 1)
+                State.RestoreBookFromRental(r.k, r.shelfId, r.slot, r.id, r.who)
+                n = n + 1
             end
-            if r.id and d.bookLog then
-                for _, lg in ipairs(d.bookLog) do
-                    if lg.id == r.id then
-                        lg.returned = true
-                        break
-                    end
-                end
-            end
-            PushBookLog({
-                act = "return",
-                k = r.k,
-                day = d.day,
-                who = (r.who and r.who ~= "") and r.who or "到店读者",
-                price = 0,
-                shelfId = r.shelfId,
-                slot = r.slot,
-            })
-            n = n + 1
         else
             kept[#kept + 1] = r
         end
@@ -2248,23 +2790,26 @@ local function RollTitleId(tierWeights)
     return math.random(1, #Config.TITLES)
 end
 
-function State.OpenBox(boxId)
+function State.OpenBox(boxId, pullCount)
     local box = Config.Find(Config.BOXES, boxId)
     if not box then return false, "无此盲盒" end
     if not State.BoxUnlocked(boxId) then return false, (box.unlockLv or 1) .. "星解锁" end
-    if not State.Spend(box.cost) then return false, "金币不足" end
+    pullCount = (pullCount == 10) and 10 or 1
+    local cost = (pullCount == 10) and (box.cost10 or box.cost * 10) or box.cost
+    if not State.Spend(cost) then return false, "金币不足" end
     local d = State.data
-    d.stats.boxes = d.stats.boxes + 1
+    d.stats.boxes = d.stats.boxes + pullCount
     local results = {}
     local pityQ = box.pityQ
-    local hitPityQ = false
     local pityCur = d.pity[boxId] or 0
-    for i = 1, box.count do
+    for i = 1, pullCount do
         local q = RollQuality(box.rates)
-        if pityQ and i == box.count and not hitPityQ and (pityCur + 1) >= box.pity then
+        if pityQ and (pityCur + 1) >= box.pity then
             q = pityQ
         end
-        if pityQ and q >= pityQ then hitPityQ = true end
+        if box.pity then
+            pityCur = (pityQ and q >= pityQ) and 0 or (pityCur + 1)
+        end
         local t = RollTitleId(box.tierWeights)
         local key = State.MakeKey(t, q)
         local isNew = not d.collection[key]
@@ -2273,10 +2818,119 @@ function State.OpenBox(boxId)
         results[i] = { key = key, isNew = isNew, t = t, q = q }
     end
     if box.pity then
-        d.pity[boxId] = hitPityQ and 0 or (pityCur + 1)
+        d.pity[boxId] = pityCur
     end
     Touch()
     return true, results
+end
+
+-- ---------------------------------------------------------------- 每日书市直购商城
+local MALL_Q_WEIGHTS = {
+    { 0, 32, 68, 0,  0,  0 },  -- 1星：二手/平装为主
+    { 0, 18, 52, 30, 0,  0 },  -- 2星：开放精装
+    { 0, 8,  42, 38, 12, 0 },  -- 3星：开放签名
+    { 0, 0,  32, 46, 18, 4 },  -- 4星：含孤本
+    { 0, 0,  22, 46, 24, 8 },  -- 5星：高阶珍本云集
+}
+
+function State.MallPrice(key, mult)
+    local base = State.BaseBookPrice(key)
+    local _, q = State.BookInfo(key)
+    local qMult = (Config.MALL_MARKUP_BY_Q and q and Config.MALL_MARKUP_BY_Q[q.id]) or 3.0
+    local k = mult or qMult
+    return math.max(Config.MALL_MIN_PRICE or 50, math.floor(base * k + 0.5))
+end
+
+local function RollMallQuality(starLv)
+    local w = MALL_Q_WEIGHTS[Clamp(starLv or 1, 1, #MALL_Q_WEIGHTS)]
+    local tot = 0
+    for q = 1, #w do tot = tot + w[q] end
+    local r = math.random() * tot
+    for q = 1, #w do
+        if w[q] > 0 then
+            if r < w[q] then return q end
+            r = r - w[q]
+        end
+    end
+    return 3
+end
+
+local function GenerateMallForDay(d)
+    d = d or State.data
+    if not d then return {} end
+    local star = Clamp(d.level or 1, 1, #Config.LEVELS)
+    local n = Config.MALL_SIZE or 6
+    local items, usedKeys = {}, {}
+    local genrePool = { 1, 2, 3, 4, 5, math.random(1, #Config.GENRES) }
+    local col = d.collection or {}
+    for idx = 1, n do
+        local gid = genrePool[idx]
+        local cands = {}
+        for _, ti in ipairs(Config.TITLES) do
+            if ti.genre == gid then cands[#cands + 1] = ti end
+        end
+        local key
+        local preferNew = (idx <= 2)
+        for attempt = 1, (preferNew and 24 or 12) do
+            local ti = cands[math.random(1, #cands)]
+            local q = RollMallQuality(star)
+            local cand = State.MakeKey(ti.id, q)
+            if not usedKeys[cand] and (not preferNew or attempt > 18 or not col[cand]) then
+                key = cand
+                break
+            end
+        end
+        key = key or State.MakeKey(cands[1].id, 3)
+        usedKeys[key] = true
+        local price = State.MallPrice(key)
+        items[idx] = {
+            key = key,
+            price = price,
+            origPrice = price,
+            discount = 100,
+            bought = false,
+        }
+    end
+    d.mall = { day = d.day or 1, items = items }
+    return items
+end
+
+function State.EnsureMall()
+    local d = State.data
+    if not d then return {} end
+    if not d.mall or d.mall.day ~= d.day or type(d.mall.items) ~= "table" or #d.mall.items == 0 then
+        local items = GenerateMallForDay(d)
+        Touch()
+        return items
+    end
+    return d.mall.items
+end
+
+function State.RefreshMall(free)
+    local d = State.data
+    if not d then return false, "未初始化" end
+    if not free then
+        local cost = Config.MALL_REFRESH_COST or 30
+        if not State.Spend(cost) then return false, "金币不足" end
+    end
+    local items = GenerateMallForDay(d)
+    Touch()
+    return true, items
+end
+
+function State.BuyMallItem(idx)
+    local items = State.EnsureMall()
+    local item = items and items[idx]
+    if not item then return false, "无此商品" end
+    if item.bought then return false, "今日已购" end
+    if not State.Spend(item.price) then return false, "金币不足" end
+    local d = State.data
+    item.bought = true
+    local isNew = not d.collection[item.key]
+    d.collection[item.key] = true
+    State.InvAdd(item.key, 1)
+    Touch()
+    return true, item, isNew
 end
 
 function State.CollectionCount()
@@ -2312,6 +2966,9 @@ function State.StartNextDay()
     local d = State.data
     d.day = d.day + 1
     d.dayTime = 0
+    d.campaign = nil
+    d.eventDayTriggered = false
+    d.eventTrafficCut = 0
     d.today = EmptyToday(d.rep)
     -- 隔夜自动清除书架上的“已买走”与临时“结账中”印记；“已借走”始终保留直至归还日
     if d.shelfMarks then
@@ -2327,6 +2984,7 @@ function State.StartNextDay()
     end
     local returned = State.ProcessReturns()
     State.GenerateOrders()
+    GenerateMallForDay(d)
     Touch()
     return returned
 end
