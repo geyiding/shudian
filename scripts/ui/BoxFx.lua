@@ -33,10 +33,12 @@ local REVEAL_DUR = { 0.3, 0.4, 0.5, 0.9, 0.8, 0.8 }
 local CONFETTI = { C.red, C.gold, C.blue, C.green, C.purple, C.cream }
 local PLINTH_WOOD = { 108, 66, 44 }
 local PLINTH_TOP  = { 142, 92, 58 }
-local TAG_BG      = { 255, 246, 228 }
+local PLAQUE_BG   = { 34, 22, 16 }
+local PLAQUE_EDGE = { 164, 128, 74 }
+local PRICE_Q1    = { 228, 198, 134 }
 local TAG_SHADOW  = { 24, 16, 14 }
-local OPT_TAG_TITLE = { bold = true, alpha = 255 }
-local OPT_TAG_PRICE = { bold = true, alpha = 255 }
+local OPT_PLAQUE_TITLE = { bold = true, shadow = true, alpha = 255 }
+local OPT_PLAQUE_PRICE = { bold = true, alpha = 255 }
 local OPT_HINT      = { bold = false, outline = C.ink, outlineW = 1.5, alpha = 220 }
 local OPT_BTN       = { bold = true, outline = C.ink, outlineW = 1.5, alpha = 255 }
 local OPT_NEW       = { bold = true, alpha = 255 }
@@ -52,9 +54,15 @@ local MAX_CARDS = 10
 local function TruncTitle(s)
     if type(s) ~= "string" then return "" end
     local len = utf8 and utf8.len and utf8.len(s)
-    if not len or len <= 5 then return s end
-    local cut = utf8.offset(s, 5)
+    if not len or len <= 6 then return s end
+    local cut = utf8.offset(s, 6)
     return cut and (string.sub(s, 1, cut - 1) .. "…") or s
+end
+
+local function CountUtf8(s)
+    if type(s) ~= "string" then return 0 end
+    local len = utf8 and utf8.len and utf8.len(s)
+    return len or #s
 end
 
 function BoxFx:Init(props)
@@ -94,7 +102,7 @@ function BoxFx:Init(props)
             key = nil, q = 1, isNew = false,
             revealed = false, tearing = false, tearT = 0, fxT = 0,
             shownInShowcase = false,
-            nameTxt = "", shortName = "", priceTxt = "¥0",
+            nameTxt = "", shortName = "", shortLen = 0, priceTxt = "¥0",
             opt = { yaw = 0, t = 0, glow = 1, signProg = 1 },
         }
         self.sortBuf[i] = { key = nil, isNew = false, q = 1, title = nil, origIdx = i }
@@ -198,6 +206,7 @@ function BoxFx:Play(boxId, results, forceOmen, instantSkip)
         c.shownInShowcase = self.instantSkip
         c.nameTxt = src.title and src.title.name or "神秘书"
         c.shortName = TruncTitle(c.nameTxt)
+        c.shortLen = CountUtf8(c.shortName)
         c.priceTxt = "¥" .. Pix.NumComma(State.BookPrice(src.key))
         c.opt.yaw, c.opt.t, c.opt.glow, c.opt.signProg = 0, 0, 1, self.instantSkip and 1 or 0
         if src.q > bestQ then bestQ = src.q end
@@ -581,22 +590,50 @@ function BoxFx:Render(nvg)
             Pix.UiText(nvg, cx, cy + 120 * k, "点击立刻开盒", 14, C.cream, "center", OPT_HINT)
         end
     else
-        -- 展台 + 卡片（支持 单抽 1 本大特写 / 十连 2×5 陈列 / 兼容 3 本）
+        -- 展台 + 卡片（支持 单抽 1 本大特写 / 十连 2×5 垂直居中陈列 / 兼容 3 本）
         local n = self.count or 1
         local isBatch = n > 3
         local pedW, pedH = 336 * scX, 42 * scY
         local pedX, pedY = cx - pedW * 0.5 + sx, l.y + 422 * scY + sy
-        if isBatch then
+        local bw, bh, gapX, totalW, bx0, bookTopY
+        local rowStep = 148 * k
+
+        if n == 1 then
+            bw, bh = 114 * k, 152 * k
+            bx0 = cx - bw * 0.5 + sx
+            bookTopY = pedY - bh - 4 * scY
+        elseif isBatch then
+            bw, bh = 60 * k, 80 * k
+            gapX = 8 * k
+            totalW = 5 * bw + 4 * gapX
+            bx0 = cx - totalW * 0.5 + sx
+
+            local availTop = l.y + 62 * scY
+            local availBot = l.y + l.h - 116 * scY
+            local midY = (availTop + availBot) * 0.5
+            local blockH = 38 * k + rowStep + bh + 44 * k
+            local topY = midY - blockH * 0.5
+            bookTopY = topY + 38 * k + sy
+
             -- 十连顶部标题与双层陈列木架横板
-            Pix.UiText(nvg, cx, l.y + 88 * scY, "十连开盒成果", floor(18 * k), C.goldHi, "center", OPT_BTN)
-            local shelfW = 338 * scX
+            Pix.UiText(nvg, cx, topY + sy, "十连开盒成果", floor(18 * k), C.goldHi, "center", OPT_BTN)
+            local shelfW = 340 * scX
             local sxShelf = cx - shelfW * 0.5 + sx
             for rowIdx = 0, 1 do
-                local syShelf = l.y + (206 + rowIdx * 138) * scY + sy
-                Pix.RectF(nvg, sxShelf, syShelf + 5, shelfW, 7 * k, PLINTH_WOOD, 235)
+                local syShelf = bookTopY + rowIdx * rowStep + bh + 2 * k
+                Pix.RectF(nvg, sxShelf, syShelf + 5 * k, shelfW, 7 * k, PLINTH_WOOD, 235)
                 Pix.RectF(nvg, sxShelf + 4, syShelf, shelfW - 8, 5 * k, PLINTH_TOP, 245)
+                Pix.RectF(nvg, sxShelf + 6, syShelf + 4 * k, shelfW - 12, 1.2 * k, C.gold, 110)
             end
         else
+            bw, bh = 86 * k, 114 * k
+            gapX = 22 * k
+            totalW = n * bw + (n - 1) * gapX
+            bx0 = cx - totalW * 0.5 + sx
+            bookTopY = pedY - bh - 4 * scY
+        end
+
+        if not isBatch then
             if not Art.Draw(nvg, "pedestal", pedX, pedY, pedW, pedH) then
                 if nvgRoundedRect then
                     nvgBeginPath(nvg)
@@ -614,25 +651,6 @@ function BoxFx:Render(nvg)
             end
         end
 
-        local bw, bh, gapX, totalW, bx0, bookTopY
-        if n == 1 then
-            bw, bh = 114 * k, 152 * k
-            bx0 = cx - bw * 0.5 + sx
-            bookTopY = pedY - bh - 4 * scY
-        elseif isBatch then
-            bw, bh = 58 * k, 77 * k
-            gapX = 8 * k
-            totalW = 5 * bw + 4 * gapX
-            bx0 = cx - totalW * 0.5 + sx
-            bookTopY = l.y + 128 * scY + sy
-        else
-            bw, bh = 86 * k, 114 * k
-            gapX = 22 * k
-            totalW = n * bw + (n - 1) * gapX
-            bx0 = cx - totalW * 0.5 + sx
-            bookTopY = pedY - bh - 4 * scY
-        end
-
         local tearLim = isBatch and 0.14 or T_TEAR
         for i = 1, n do
             local c = self.cards[i]
@@ -643,7 +661,7 @@ function BoxFx:Render(nvg)
                 local row = (i - 1) // 5
                 local col = (i - 1) % 5
                 x = bx0 + col * (bw + gapX)
-                y = bookTopY + row * 138 * scY
+                y = bookTopY + row * rowStep
             else
                 x = bx0 + (i - 1) * (bw + gapX)
                 y = bookTopY
@@ -703,36 +721,47 @@ function BoxFx:Render(nvg)
                     Pix.UiText(nvg, nx + nw * 0.5, ny + (isBatch and 0.5 or 1) * k, "NEW", floor((isBatch and 8.5 or 10) * k), C.ink, "center", OPT_NEW)
                 end
 
-                local tagY = isBatch and (y + bh + 10 * scY) or (pedY + pedH + 6 * scY)
+                local tagY = isBatch and (y + bh + 12 * k) or (pedY + pedH + 6 * scY)
                 local tagW = (n == 1) and (152 * k) or (isBatch and (bw + 4 * k) or (bw + 10 * k))
                 local tagX = x + (bw - tagW) * 0.5
-                local tagH = isBatch and (31 * k) or (42 * k)
+                local tagH = isBatch and (33 * k) or (44 * k)
+                local barCol = (c.q >= 2) and qCol or PLAQUE_EDGE
                 if nvgRoundedRect then
                     nvgBeginPath(nvg)
-                    nvgRoundedRect(nvg, tagX, tagY + 2, tagW, tagH, isBatch and 6 or 8)
-                    nvgFillColor(nvg, Pix.rgba(TAG_SHADOW, 120))
+                    nvgRoundedRect(nvg, tagX, tagY + 2, tagW, tagH, 6)
+                    nvgFillColor(nvg, Pix.rgba(TAG_SHADOW, 130))
                     nvgFill(nvg)
                     nvgBeginPath(nvg)
-                    nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, isBatch and 6 or 8)
-                    nvgFillColor(nvg, Pix.rgba(TAG_BG, 248))
+                    nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, 6)
+                    nvgFillColor(nvg, Pix.rgba(PLAQUE_BG, 228))
                     nvgFill(nvg)
+                    Pix.RectF(nvg, tagX + 4, tagY + 1, tagW - 8, 2, barCol, 225)
+                    if nvgStroke then
+                        nvgBeginPath(nvg)
+                        nvgRoundedRect(nvg, tagX, tagY, tagW, tagH, 6)
+                        nvgStrokeWidth(nvg, 1.0)
+                        nvgStrokeColor(nvg, Pix.rgba(PLAQUE_EDGE, 135))
+                        nvgStroke(nvg)
+                    end
                 else
-                    Pix.RectF(nvg, tagX, tagY, tagW, tagH, TAG_BG, 248)
+                    Pix.RectF(nvg, tagX, tagY, tagW, tagH, PLAQUE_BG, 228)
+                    Pix.RectF(nvg, tagX + 2, tagY, tagW - 4, 2, barCol, 225)
                 end
+                local priceCol = (c.q == 1) and PRICE_Q1 or qCol
                 if isBatch then
-                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 3 * k, c.shortName, floor(10 * k), C.textDk, "center", OPT_TAG_TITLE)
-                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 16 * k, c.priceTxt, floor(10 * k),
-                        (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
+                    local tSz = (c.shortLen <= 4) and floor(10.5 * k) or floor(9.2 * k)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 5 * k, c.shortName, tSz, C.cream, "center", OPT_PLAQUE_TITLE)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 18 * k, c.priceTxt, floor(10 * k), priceCol, "center", OPT_PLAQUE_PRICE)
                 else
-                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 5 * k, c.nameTxt, floor(14 * k), C.textDk, "center", OPT_TAG_TITLE)
-                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 23 * k, c.priceTxt, floor(13 * k),
-                        (c.q == 1) and C.dim or qCol, "center", OPT_TAG_PRICE)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 6 * k, c.nameTxt, floor(14 * k), C.cream, "center", OPT_PLAQUE_TITLE)
+                    Pix.UiText(nvg, tagX + tagW * 0.5, tagY + 24 * k, c.priceTxt, floor(13 * k), priceCol, "center", OPT_PLAQUE_PRICE)
                 end
             end
         end
 
         if self.phase == "reveal" then
-            Pix.UiText(nvg, cx, pedY + pedH + 66 * scY, "点击拆开或跳过", 14, C.cream, "center", OPT_HINT)
+            local hintY = isBatch and (bookTopY + rowStep + bh + 54 * k) or (pedY + pedH + 66 * scY)
+            Pix.UiText(nvg, cx, hintY, "点击拆开或跳过", 14, C.cream, "center", OPT_HINT)
         elseif self.phase == "done" then
             local hasHigh = self.bestQ >= Config.Q_RARE and State.CabinetsUnlocked() and State.HasFreeCabinet()
             local box = Config.Find(Config.BOXES, self.boxId)

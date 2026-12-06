@@ -138,7 +138,6 @@ local CUST_PORTRAIT = {
     collector = "char_collector",
 }
 local UPGRADE_TABS = { "升级", "风格", "扩建", "客流" }
-local SETTINGS_TABS= { "设置", "公告", "兑换", "排行" }
 local DOTS = { "读取存档", "读取存档.", "读取存档..", "读取存档..." }
 local KEYPAD_KEYS = {
     "A", "B", "C", "D", "E", "F",
@@ -765,6 +764,11 @@ end
 
 function Panels.reader.click(kind, i)
     Reader.Click(kind, i)
+    if cur and cur.kind == "reader" then
+        local isFull = Reader.IsFullscreen()
+        cur.fullScreen = isFull
+        cur.closable = not isFull
+    end
 end
 
 Panels.books = {}
@@ -1524,6 +1528,104 @@ end
 Panels.settings = {}
 local redeemBuf = { chars = {}, str = "", msg = "", msgCol = TC.textSub }
 local rankView = { mode = "daily", status = "点击刷新排行", bestTxt = "", rows = {} }
+local SMOD = {
+    tabsUser  = { "设置", "公告", "排行" },
+    keysUser  = { "general", "notice", "rank" },
+    tabsAdmin = { "设置", "公告", "兑换", "排行" },
+    keysAdmin = { "general", "notice", "redeem", "rank" },
+    admins = {
+        ["366429660"] = true,
+        ["51273782"]  = true,
+        ["126058168"] = true,
+        ["675344608"] = true,
+        ["11111"]     = true,
+    },
+    notice = { ver = -1, pw = 0, lines = {} },
+    adminCached = false,
+    adminOverride = nil,
+}
+
+function SMOD.ReadCloudUserId()
+    return _G.clientCloud and _G.clientCloud.userId
+end
+
+function SMOD.InWhitelist(v)
+    if v == nil then return false end
+    if type(v) == "number" then
+        local iv = math.tointeger(v)
+        if not iv then return false end
+        v = iv
+    end
+    local s = tostring(v):gsub("%D", "")
+    if s == "" or s == "0" then return false end
+    return SMOD.admins[s] == true
+end
+
+function SMOD.RefreshAdmin()
+    local matched = false
+    if _G.clientCloud then
+        local ok, v = pcall(SMOD.ReadCloudUserId)
+        if ok and SMOD.InWhitelist(v) then matched = true end
+    end
+    if not matched and _G.GetUserId then
+        local ok, v = pcall(_G.GetUserId)
+        if ok and SMOD.InWhitelist(v) then matched = true end
+    end
+    if not matched and _G.common and _G.common.get_user_id then
+        local ok, v = pcall(_G.common.get_user_id)
+        if ok and SMOD.InWhitelist(v) then matched = true end
+    end
+    SMOD.adminCached = matched
+    return matched
+end
+
+function SMOD.IsAdmin()
+    if SMOD.adminOverride ~= nil then return SMOD.adminOverride == true end
+    return SMOD.adminCached == true
+end
+
+function Hud._SetAdminOverride(val)
+    SMOD.adminOverride = val
+end
+
+function SMOD.WrapNotice(srcLines, maxUnits, outLines)
+    for i = #outLines, 1, -1 do outLines[i] = nil end
+    if not srcLines then return end
+    for _, line in ipairs(srcLines) do
+        local buf = {}
+        local units = 0
+        for _, cp in utf8.codes(line) do
+            local ch = utf8.char(cp)
+            if ch ~= "\r" then
+                local wUnit = (cp < 0x80) and 0.54 or 1.0
+                if units + wUnit > maxUnits and #buf > 0 then
+                    outLines[#outLines + 1] = table.concat(buf)
+                    buf = { "  ", ch }
+                    units = 1.08 + wUnit
+                else
+                    buf[#buf + 1] = ch
+                    units = units + wUnit
+                end
+            end
+        end
+        if #buf > 0 then
+            outLines[#outLines + 1] = table.concat(buf)
+        end
+    end
+end
+
+function SMOD.GetNoticeLines(notice, pw)
+    local nc = SMOD.notice
+    local ver = notice and notice.ver or 0
+    if nc.ver == ver and nc.pw == pw then
+        return nc.lines
+    end
+    nc.ver = ver
+    nc.pw = pw
+    local maxUnits = max(12, floor(((pw - 52) / 13) * 10) / 10)
+    SMOD.WrapNotice(notice and notice.lines, maxUnits, nc.lines)
+    return nc.lines
+end
 
 local function RebuildRedeemStr()
     redeemBuf.str = table.concat(redeemBuf.chars)
@@ -1577,6 +1679,7 @@ local function TriggerRankFetch()
 end
 
 function Hud.OpenSettings()
+    SMOD.RefreshAdmin()
     Open({ kind = "settings", closable = true, tab = 1 })
 end
 
@@ -1596,9 +1699,14 @@ function Panels.settings.draw(w, nvg, l)
     local v = RefreshView()
     local ph = 452
     local px, py, pw = Frame(w, nvg, l, ph, "更多设置", true)
-    SubTabs(w, nvg, px, py, pw, SETTINGS_TABS, cur.tab, v.dotNotice and 2 or nil)
+    local isAdmin = SMOD.IsAdmin()
+    local tabs = isAdmin and SMOD.tabsAdmin or SMOD.tabsUser
+    local keys = isAdmin and SMOD.keysAdmin or SMOD.keysUser
+    if cur.tab > #keys then cur.tab = 1 end
+    local tabKey = keys[cur.tab] or "general"
+    SubTabs(w, nvg, px, py, pw, tabs, cur.tab, v.dotNotice and 2 or nil)
 
-    if cur.tab == 1 then
+    if tabKey == "general" then
         local sv = RefreshSaveView()
         local rx = px + pw - 16 - 50
         Inset(nvg, px + 12, py + 66, pw - 24, 128)
@@ -1614,23 +1722,36 @@ function Panels.settings.draw(w, nvg, l)
         Pix.UiText(nvg, px + 150, py + 228, sv.l2, 13, sv.c2, "left", OPT_L)
 
         Btn(w, nvg, "reset", 0, px + 12, py + 264, 128, 44, "重置存档", "danger")
-        Pix.UiText(nvg, px + 150, py + 278, "拾页书店 v2.0", 13, TC.textSub, "left", OPT_L)
+        Pix.UiText(nvg, px + 150, py + 278, "拾页书店 v2.1", 13, TC.textSub, "left", OPT_L)
         Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "关闭", "cream")
-    elseif cur.tab == 2 then
+    elseif tabKey == "notice" then
         local iy = py + 68
         local ih = ph - 140
         Inset(nvg, px + 12, iy, pw - 24, ih)
         local n = Config.NOTICES[1]
         if n then
+            local clipped = false
+            if nvgSave and nvgScissor then
+                nvgSave(nvg)
+                nvgScissor(nvg, px + 16, iy + 2, pw - 32, ih - 4)
+                clipped = true
+            end
             Pix.UiText(nvg, px + 24, iy + 14, n.title, 15, TC.amberDk, "left", OPT_LB)
             Pix.RectF(nvg, px + 24, iy + 38, pw - 48, 1.5, TC.creamEdge)
-            for idx, line in ipairs(n.lines) do
-                Pix.UiText(nvg, px + 24, iy + 48 + (idx - 1) * 28, line, 14, TC.textDk, "left", OPT_L)
+            local wrappedLines = SMOD.GetNoticeLines(n, pw)
+            local stepY = (#wrappedLines > 7) and 22 or 26
+            local maxLines = floor((ih - 78) / stepY)
+            for idx = 1, min(#wrappedLines, maxLines) do
+                Pix.UiText(nvg, px + 24, iy + 48 + (idx - 1) * stepY, wrappedLines[idx], 13, TC.textDk, "left", OPT_L)
+            end
+            Pix.UiText(nvg, px + 24, iy + ih - 28, "感谢开张试玩，祝生意兴隆!", 12, TC.textSub, "left", OPT_L)
+            if clipped then
+                if nvgResetScissor then nvgResetScissor(nvg) end
+                nvgRestore(nvg)
             end
         end
-        Pix.UiText(nvg, px + 24, iy + ih - 28, "感谢开张试玩，祝生意兴隆!", 12, TC.textSub, "left", OPT_L)
         Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "关闭", "cream")
-    elseif cur.tab == 3 then
+    elseif tabKey == "redeem" then
         Inset(nvg, px + 12, py + 66, pw - 24, 36)
         if #redeemBuf.chars > 0 then
             Pix.UiText(nvg, px + pw * 0.5, py + 76, redeemBuf.str, 15, TC.textDk, "center", OPT_CB)
@@ -1690,12 +1811,14 @@ function Panels.settings.draw(w, nvg, l)
 end
 
 function Panels.settings.click(kind, i)
+    local keys = SMOD.IsAdmin() and SMOD.keysAdmin or SMOD.keysUser
     if kind == "tab" then
-        cur.tab = i
-        if i == 2 then
+        cur.tab = min(#keys, max(1, i or 1))
+        local tk = keys[cur.tab]
+        if tk == "notice" then
             State.MarkNoticeRead()
             SaveNow(false)
-        elseif i == 4 then
+        elseif tk == "rank" then
             TriggerRankFetch()
         end
     elseif kind == "music" then
@@ -1721,6 +1844,7 @@ function Panels.settings.click(kind, i)
             Hud.Toast("已重置")
         end, function() Hud.OpenSettings() end)
     elseif kind == "key" then
+        if not SMOD.IsAdmin() then return end
         local ch = KEYPAD_KEYS[i]
         if ch and #redeemBuf.chars < 16 then
             redeemBuf.chars[#redeemBuf.chars + 1] = ch
@@ -1728,15 +1852,18 @@ function Panels.settings.click(kind, i)
             redeemBuf.msg = ""
         end
     elseif kind == "kdel" then
+        if not SMOD.IsAdmin() then return end
         if #redeemBuf.chars > 0 then
             redeemBuf.chars[#redeemBuf.chars] = nil
             RebuildRedeemStr()
             redeemBuf.msg = ""
         end
     elseif kind == "kclr" then
+        if not SMOD.IsAdmin() then return end
         for k = #redeemBuf.chars, 1, -1 do redeemBuf.chars[k] = nil end
         redeemBuf.str, redeemBuf.msg = "", ""
     elseif kind == "redeem" then
+        if not SMOD.IsAdmin() then return end
         if #redeemBuf.chars == 0 then
             Hud.Toast("请先输入兑换码")
             return

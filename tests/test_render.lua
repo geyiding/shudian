@@ -899,8 +899,9 @@ do
     Art._Reset()
     Hud.CloseModal()
 
-    -- 10.4 公告红点 / 兑换码键盘 / 云排行
+    -- 10.4 公告红点 / 管理员兑换码键盘 / 云排行
     assert(State.HasUnreadNotice(), "新档应有未读公告红点")
+    Hud._SetAdminOverride(true)
     Hud.OpenSettings()
     ClickModal("tab", 2)
     assert(not State.HasUnreadNotice(), "打开公告后应清除未读红点")
@@ -932,6 +933,7 @@ do
     FlushCloud()
     RenderAll("排行-最佳", true)
     Hud.CloseModal()
+    Hud._SetAdminOverride(nil)
 
     -- 10.5 v1 / v2 / v3 -> v4 幂等迁移 + 离线收益 + 3日零输入挂机
     local v1 = { version = 1, coins = 555, day = 4, rep = 42, inventory = { ["3:3"] = 2 },
@@ -1020,11 +1022,13 @@ do
     Hud.OpenUpgrade()
     ClickModal("tab", 2)
     MeasureTab("装修页", function() modal:Render(vg) end)
+    Hud._SetAdminOverride(true)
     Hud.OpenSettings()
     ClickModal("tab", 3)
     MeasureTab("兑换页", function() modal:Render(vg) end)
     ClickModal("tab", 4)
     MeasureTab("排行页", function() modal:Render(vg) end)
+    Hud._SetAdminOverride(nil)
     Hud.OpenShop()
     MeasureTab("V3商店", function() modal:Render(vg) end)
     Hud.OpenLevel()
@@ -2264,7 +2268,7 @@ do
     ClickModal("tab", 3)
     ClickModal("compMode", 2)
     RenderAll("V20-套系羁绊页", true)
-    assert(texts["中国四大名著"] and texts["莎士比亚四大悲剧"], "套系羁绊页面未显示核心名著套系")
+    assert(texts["四大名著"] and texts["莎士比亚四大悲剧"], "套系羁绊页面未显示核心名著套系")
     CheckRenderAlloc("V20-套系羁绊帧", function() RenderAll("", true) end)
     ClickModal("compMode", 3)
     RenderAll("V20-藏书里程碑页", true)
@@ -2289,6 +2293,103 @@ do
     RenderAll("V20-精简书架弹窗", true)
     assert(texts["本架外借 / 今日已买"] == nil, "书架弹窗不应再出现下方本架外借/今日已买栏")
     Hud.CloseModal()
+end
+
+-- ============================================================================
+-- 23. V21 验收：十连居中+胡桃木铭牌 / 阅读器居中+全屏+无残影翻页 / 去敏感词 / 公告居中裁切 / 管理员专属兑换
+-- ============================================================================
+do
+    -- 1) 书籍与羁绊表零 "中国" 字样
+    for _, bond in ipairs(Config.BOOK_BONDS) do
+        assert(not string.find(bond.name, "中国", 1, true), "套系名含敏感词: " .. bond.name)
+    end
+    for _, t in ipairs(Config.TITLES) do
+        for _, field in ipairs({ "name", "author", "era", "authorBio", "blurb" }) do
+            local v = t[field] or ""
+            assert(not string.find(v, "中国", 1, true), "书目 #" .. t.id .. "." .. field .. " 含敏感词")
+        end
+    end
+
+    -- 2) 十连开盒居中与铭牌零堆分配
+    local boxfx = Hud.BoxFx()
+    local tenRes = {}
+    local ids = { 95, 93, 40, 39, 74, 96, 72, 117, 1, 105 }
+    for i = 1, 10 do
+        local q = (i <= 4) and 1 or ((i <= 8) and 2 or 3)
+        tenRes[i] = { key = State.MakeKey(ids[i], q), isNew = true }
+    end
+    boxfx:Play(1, tenRes, false, true)
+    RenderAll("V21-十连开盒", true)
+    assert(texts["十连开盒成果"] and texts["盐铁论"] and texts["格…"] == nil, "十连铭牌应支持最多6字且正常展示")
+    CheckRenderAlloc("V21-十连开盒帧", function() RenderAll("", true) end)
+    boxfx:Close()
+
+    -- 3) 阅读器：文字居中排版 + 翻页无残影 + 全屏按钮切换
+    local Reader = require("ui/Reader")
+    assert(Hud.OpenReader("95:1"), "无法打开《盐铁论》阅读器")
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V21-阅读器封面", true)
+    assert(texts["全屏"] and texts["关闭"] == nil, "阅读器封面左下应为全屏钮")
+    ClickModal("tab", 2)
+    for _ = 1, 6 do
+        ClickModal("next")
+        Step(0.36)
+    end
+    -- 触发一次翻页中帧检查无残影与零分配
+    ClickModal("next")
+    Step(0.14)
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V21-阅读器翻页中", true)
+    assert(texts["全屏"] and texts["关闭"] == nil, "正文底部中键应为全屏而非关闭")
+    CheckRenderAlloc("V21-阅读器翻页帧", function() RenderAll("", true) end)
+    Step(0.25)
+
+    -- 切换全屏模式并校验分页、退出全屏、关闭重置
+    ClickModal("fullscreen")
+    assert(Reader.IsFullscreen(), "点击全屏钮后应进入全屏模式")
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V21-阅读器全屏", true)
+    assert(texts["退出全屏"], "全屏模式底栏应显示退出全屏")
+    CheckRenderAlloc("V21-阅读器全屏帧", function() RenderAll("", true) end)
+    ClickModal("fullscreen")
+    assert(not Reader.IsFullscreen(), "再次点击应退出全屏")
+    Hud.CloseModal()
+    assert(not Reader.IsFullscreen(), "关闭弹窗后全屏标志应复位")
+
+    -- 4) 设置公告零分配 + 兑换权限仅管理员可见
+    local savedCloud = _G.clientCloud
+    local savedGetUid = _G.GetUserId
+    Hud._SetAdminOverride(nil)
+    _G.clientCloud = { userId = "88888888" }
+    _G.GetUserId = function() return "88888888" end
+    Hud.OpenSettings()
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V21-普通用户设置", true)
+    assert(texts["设置"] and texts["公告"] and texts["排行"] and not texts["兑换"], "普通用户设置页不应显示兑换页签")
+    -- 普通用户强行触发 redeem 应被拦截
+    local coinsNonAdmin = State.data.coins
+    assert(not ClickModal("redeem"), "普通用户设置页不应响应兑换指令")
+    assert(State.data.coins == coinsNonAdmin, "普通用户无法触发兑换加币")
+    ClickModal("tab", 2)
+    RenderAll("V21-设置公告", true)
+    CheckRenderAlloc("V21-设置公告帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 管理员 UID（《大逃杀》白名单）可见兑换页签
+    _G.clientCloud = { userId = "366429660" }
+    Hud.OpenSettings()
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V21-管理员设置", true)
+    assert(texts["兑换"], "管理员 UID 登录后设置页应显示兑换页签")
+    ClickModal("tab", 3)
+    RenderAll("V21-管理员兑换页", true)
+    assert(texts["点击下方按键输入兑换码"], "管理员应能切换进兑换页")
+    CheckRenderAlloc("V21-管理员兑换帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    _G.clientCloud = savedCloud
+    _G.GetUserId = savedGetUid
+    Hud._SetAdminOverride(nil)
 end
 
 print("全部通过")

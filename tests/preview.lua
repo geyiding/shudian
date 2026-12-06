@@ -200,12 +200,14 @@ ClickModal("tab", 2)
 Shot("18_decor")
 Hud.CloseModal()
 State.RecordDayRevenue(320)
+Hud._SetAdminOverride(true)
 Hud.OpenSettings()
 ClickModal("tab", 3)
 Shot("19_redeem")
 ClickModal("tab", 4)
 Shot("20_leaderboard")
 Hud.CloseModal()
+Hud._SetAdminOverride(nil)
 
 -- 21~28 V2 六档精装书材质 / 开盒展示台 / 全屏殿堂预览
 for q = 1, 4 do
@@ -709,6 +711,47 @@ ClickModal("compMode", 3)
 Step(0.20)
 Shot("81_v20_milestones_tab")
 Hud.CloseModal()
+
+-- 82~86 V21 视觉验收：十连居中+胡桃木铭牌 / 阅读器翻页无残影+全屏 / 公告不碰边+普通用户隐藏兑换 / 管理员可见兑换
+local tenV21 = {
+    { key = "95:1", isNew = true }, { key = "93:1", isNew = true }, { key = "40:1", isNew = true }, { key = "39:1", isNew = true }, { key = "40:2", isNew = true },
+    { key = "74:2", isNew = true }, { key = "96:2", isNew = true }, { key = "74:2", isNew = true }, { key = "72:3", isNew = true }, { key = "40:3", isNew = true },
+}
+boxfx:Play(1, tenV21, false, true)
+Step(0.05)
+Shot("82_v21_boxfx_ten_center")
+boxfx:Close()
+
+Hud.OpenReader("95:1")
+ClickModal("tab", 2)
+for _ = 1, 6 do
+    ClickModal("next")
+    Step(0.36)
+end
+ClickModal("next")
+Step(0.15)
+Shot("83_v21_reader_midflip")
+Step(0.25)
+
+ClickModal("fullscreen")
+Step(0.05)
+Shot("84_v21_reader_fullscreen")
+Hud.CloseModal()
+
+Hud._SetAdminOverride(false)
+Hud.OpenSettings()
+ClickModal("tab", 2)
+Step(0.20)
+Shot("85_v21_settings_notice_user")
+Hud.CloseModal()
+
+Hud._SetAdminOverride(true)
+Hud.OpenSettings()
+ClickModal("tab", 3)
+Step(0.20)
+Shot("86_v21_settings_admin_redeem")
+Hud.CloseModal()
+Hud._SetAdminOverride(nil)
 
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))
