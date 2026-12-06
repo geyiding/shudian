@@ -3,7 +3,7 @@
 --   策略：
 --     1. box1: 只买旧书福袋 + 不主动点升级
 --     2. balanced: 买最贵买得起的解锁盲盒 + 买最便宜的升级 + 交付委托 + 扩建新区
---   V1 验收标准：balanced 第 10 天书店等级 ≥ 4，第 20 天 ≥ 6，死档数 = 0
+--   V17 验收标准：balanced 第 10 天书店星级 ≥ 2★，第 20 天 ≥ 3★，死档数 = 0
 -- 运行：python tests/run_lua.py tests/test_balance.lua
 -- ============================================================================
 
@@ -16,9 +16,9 @@ local DT = 1 / 15
 
 local function SetupStarterShop()
     H.Hud.EnterBuildMode()
-    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
-    assert(State.PlaceNewFurniture("shelf", 2, 15, 0))
-    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 15, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
     H.Hud.ExitBuildMode(false)
     assert(State.IsShopReady() and World.phase == "open")
 end
@@ -76,6 +76,17 @@ local function PlayBotStep(strategy)
         if bestUp and State.data.coins >= bestCost + Config.BOXES[1].cost then
             State.BuyUpgrade(bestUp)
         end
+        -- 4.5 达标氛围分与主动申请升星（1~5 星评定）
+        local sp = State.StarProgress()
+        if sp.nextInfo and State.DecorScore() < (sp.nextInfo.needDecor or 0) and State.data.coins >= 120 then
+            local decorOrder = { "globe_stand", "rug_red", "rug_green", "floor_lamp", "plant_tall", "plant_small" }
+            for _, dt in ipairs(decorOrder) do
+                if State.CanBuyFurniture(dt) and BotPlaceFurniture(dt, 0) then break end
+            end
+        end
+        if State.CanPromoteStar() then
+            State.PromoteStar()
+        end
     end
 
     -- 5. 补货缺口大或有余钱时：买最贵买得起的解锁盲盒
@@ -120,7 +131,7 @@ for _, strategy in ipairs({ "box1", "balanced" }) do
             local startDay = State.data.day
             local guard = 0
             while State.data.day == startDay and guard < 60 * 60 * 5 do
-                if H.Hud.CurrentPanel() == "summary" then
+                if World.phase == "night" or H.Hud.CurrentPanel() == "summary" then
                     H.Hud.CloseModal()
                     World.StartNextDay()
                     break
@@ -145,12 +156,12 @@ for _, strategy in ipairs({ "box1", "balanced" }) do
     local ml10, ml20 = Median(lv10Arr), Median(lv20Arr)
     local mc, me, mo = Median(coinsArr), Median(earnedArr), Median(ordersArr)
     results[strategy] = { lv10 = ml10, lv20 = ml20, coins = mc, earned = me, orders = mo, softlocks = softlocks }
-    print(string.format("[平衡:%s] 10日Lv=%d 20日Lv=%d 20日金币=%d 累计营收=%d 完成委托=%d 死档=%d",
+    print(string.format("[平衡:%s] 10日星级=%d 20日星级=%d 20日金币=%d 累计营收=%d 完成委托=%d 死档=%d",
         strategy, ml10, ml20, mc, me, mo, softlocks))
     assert(softlocks == 0, strategy .. " 出现破产死档")
 end
 
-assert(results.balanced.lv10 >= 4, "V1 验收失败：balanced 第10天书店等级 " .. results.balanced.lv10 .. " < 4")
-assert(results.balanced.lv20 >= 6, "V1 验收失败：balanced 第20天书店等级 " .. results.balanced.lv20 .. " < 6")
+assert(results.balanced.lv10 >= 2, "V17 验收失败：balanced 第10天书店星级 " .. results.balanced.lv10 .. " < 2")
+assert(results.balanced.lv20 >= 3, "V17 验收失败：balanced 第20天书店星级 " .. results.balanced.lv20 .. " < 3")
 assert(results.balanced.earned > results.box1.earned, "均衡策略累计营收应高于纯买旧书福袋")
 print("[平衡压测] 全部通过")

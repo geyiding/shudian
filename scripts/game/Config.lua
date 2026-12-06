@@ -4,7 +4,7 @@
 
 local Config = {}
 
-Config.SAVE_VERSION = 4
+Config.SAVE_VERSION = 6
 
 -- ---------------------------------------------------------------- 开局 / 节奏
 Config.START_COINS = 260
@@ -63,18 +63,13 @@ Config.CABINET_MULT = 1.3        -- 展柜陈列（精装及以上）售价 ×1.
 Config.TIP_RATE = 0.10           -- 签名以上书成交小费 = 售价 × 10%
 Config.TIP_TIMEOUT = 20          -- 20 秒未点自动收一半
 
--- ---------------------------------------------------------------- 书店等级（1~10 级，经验=累计营收）
+-- ---------------------------------------------------------------- 书店星级评定（1~5 星，三项指标齐备后主动升星）
 Config.LEVELS = {
-    { lv = 1,  xp = 0,      title = "初开新店", unlock = "旧书福袋 · 初始场地开张" },
-    { lv = 2,  xp = 500,    title = "巷口小店", unlock = "解锁「新书盲盒」" },
-    { lv = 3,  xp = 1500,   title = "书香初成", unlock = "解锁书架陈列模式" },
-    { lv = 4,  xp = 4000,   title = "人气书屋", unlock = "解锁「典藏盲盒」" },
-    { lv = 5,  xp = 9000,   title = "藏书名邸", unlock = "吸引「收藏家」顾客上门" },
-    { lv = 6,  xp = 18000,  title = "人文沙龙", unlock = "解锁「珍本秘匣」" },
-    { lv = 7,  xp = 35000,  title = "灯火书房", unlock = "解锁「夜班店员」（离线上限 8 小时）" },
-    { lv = 8,  xp = 65000,  title = "城市地标", unlock = "解锁「传世宝箱」" },
-    { lv = 9,  xp = 120000, title = "金字招牌", unlock = "全店客流永久 +20%" },
-    { lv = 10, xp = 220000, title = "传世书殿", unlock = "满级金色徽章 · 荣耀加身" },
+    { lv = 1, xp = 0, needCollect = 0,  needDecor = 0,   needRep = 0,  title = "一星街角铺", unlock = "旧书福袋 · 温馨起步" },
+    { lv = 2, xp = 1, needCollect = 10, needDecor = 20,  needRep = 24, title = "二星书香屋", unlock = "解锁新书盲盒 · 书架模式" },
+    { lv = 3, xp = 2, needCollect = 22, needDecor = 48,  needRep = 38, title = "三星人文馆", unlock = "解锁典藏盲盒 · 收藏家贵宾" },
+    { lv = 4, xp = 3, needCollect = 38, needDecor = 82,  needRep = 56, title = "四星藏书府", unlock = "解锁珍本秘匣 · 夜班8h离线" },
+    { lv = 5, xp = 4, needCollect = 60, needDecor = 125, needRep = 74, title = "五星文化地标", unlock = "解锁传世宝箱 · 客流永久+20%" },
 }
 
 -- ---------------------------------------------------------------- 盲盒（5 档，rates 为品质 1~6 权重，tierWeights 为书目历史地位 1~5 权重）
@@ -83,13 +78,13 @@ Config.BOXES = {
       rates = { 40, 38, 18, 4, 0, 0 },     tierWeights = { 46, 30, 15, 7, 2 },  color = { 176, 120, 72 } },
     { id = 2, name = "新书盲盒", cost = 90,  unlockLv = 2, count = 3,
       rates = { 5, 15, 52, 22, 5.5, 0.5 }, tierWeights = { 24, 32, 24, 14, 6 }, color = { 72, 138, 220 } },
-    { id = 3, name = "典藏盲盒", cost = 220, unlockLv = 4, count = 3,
+    { id = 3, name = "典藏盲盒", cost = 220, unlockLv = 3, count = 3,
       rates = { 0, 0, 25, 50, 22, 3 },     tierWeights = { 10, 20, 30, 26, 14 }, color = { 150, 84, 214 },
       pity = 10, pityQ = 5, pityDesc = "10 盒必出签名" },
-    { id = 4, name = "珍本秘匣", cost = 440, unlockLv = 6, count = 3,
+    { id = 4, name = "珍本秘匣", cost = 440, unlockLv = 4, count = 3,
       rates = { 0, 0, 0, 55, 38, 7 },      tierWeights = { 4, 12, 24, 34, 26 }, color = { 232, 168, 44 },
       pity = 20, pityQ = 6, pityDesc = "20 盒必出孤本" },
-    { id = 5, name = "传世宝箱", cost = 680, unlockLv = 8, count = 3,
+    { id = 5, name = "传世宝箱", cost = 680, unlockLv = 5, count = 3,
       rates = { 0, 0, 0, 30, 55, 15 },     tierWeights = { 0, 6, 18, 36, 40 },  color = { 220, 68, 80 },
       pity = 10, pityQ = 6, pityDesc = "10 盒必出孤本" },
 }
@@ -139,18 +134,17 @@ Config.FURNITURE = {
 
 -- 旧档迁移参考布局（按参考图对称结构生成，供 v1~v3 老存档平滑升级）
 Config.MIGRATION_LAYOUT = {
-    { type = "rug_red",     c = 1, r = 20, rot = 0, zone = "front" },
-    { type = "rug_green",   c = 6, r = 15, rot = 0, zone = "front" },
-    { type = "counter",     c = 1, r = 21, rot = 0, zone = "front" },
-    { type = "bar",         c = 7, r = 21, rot = 0, zone = "front" },
-    { type = "shelf",       c = 1, r = 14, rot = 0, zone = "front" },
-    { type = "shelf",       c = 4, r = 14, rot = 0, zone = "front" },
-    { type = "shelf",       c = 1, r = 17, rot = 0, zone = "front" },
-    { type = "shelf",       c = 4, r = 17, rot = 0, zone = "front" },
-    { type = "read_table",  c = 7, r = 16, rot = 0, zone = "front" },
-    { type = "read_table",  c = 7, r = 18, rot = 0, zone = "front" },
-    { type = "plant_tall",  c = 0, r = 23, rot = 0, zone = "front" },
-    { type = "floor_lamp",  c = 0, r = 21, rot = 0, zone = "front" },
+    { type = "rug_red",     c = 4, r = 19, rot = 0, zone = "front" },
+    { type = "rug_green",   c = 9, r = 15, rot = 0, zone = "front" },
+    { type = "counter",     c = 5, r = 21, rot = 0, zone = "front" },
+    { type = "bar",         c = 10, r = 21, rot = 0, zone = "front" },
+    { type = "shelf",       c = 5, r = 14, rot = 0, zone = "front" },
+    { type = "shelf",       c = 10, r = 14, rot = 0, zone = "front" },
+    { type = "shelf",       c = 5, r = 17, rot = 0, zone = "front" },
+    { type = "read_table",  c = 10, r = 16, rot = 0, zone = "front" },
+    { type = "read_table",  c = 10, r = 18, rot = 0, zone = "front" },
+    { type = "plant_tall",  c = 4, r = 23, rot = 0, zone = "front" },
+    { type = "floor_lamp",  c = 4, r = 21, rot = 0, zone = "front" },
     { type = "rug_blue",    c = 13, r = 15, rot = 0, zone = "reading" },
     { type = "shelf",       c = 12, r = 12, rot = 0, zone = "reading" },
     { type = "shelf",       c = 15, r = 12, rot = 0, zone = "reading" },
@@ -189,10 +183,10 @@ Config.SHELF_MODES = { "high", "balanced", "manual" }
 Config.SHELF_MODE_NAMES = { high = "高价优先", balanced = "品质均衡", manual = "手动整理" }
 
 Config.ZONES = {
-    { id = "front",    name = "初始场地", unlockLv = 1, cost = 0,    furnCap = 10, desc = "初始毛坯大厅 · 最多摆放 10 件家具，自由布局开张" },
-    { id = "reading",  name = "东侧场地", unlockLv = 1, cost = 600,  furnCap = 6,  desc = "向东扩建场地 · 家具上限 +6 · 自由 DIY 任意功能" },
-    { id = "gallery",  name = "北区场地", unlockLv = 1, cost = 2400, furnCap = 8,  desc = "向北扩建场地 · 家具上限 +8 · 自由 DIY 任意功能" },
-    { id = "corridor", name = "东北场地", unlockLv = 1, cost = 6000, furnCap = 10, desc = "大型扩建场地 · 家具上限 +10 · 自由 DIY 任意功能" },
+    { id = "front",    name = "街角小书铺", unlockLv = 1, cost = 0,    furnCap = 10, desc = "10×12 温馨小书铺 · 最多摆放 10 件家具" },
+    { id = "reading",  name = "临街书屋",   unlockLv = 1, cost = 600,  furnCap = 6,  desc = "扩建为 14×14 临街书屋 · 家具上限 +6" },
+    { id = "gallery",  name = "复古沙龙馆", unlockLv = 1, cost = 2400, furnCap = 8,  desc = "扩建为 16×18 沙龙书馆 · 家具上限 +8" },
+    { id = "corridor", name = "传世藏书殿", unlockLv = 1, cost = 6000, furnCap = 10, desc = "扩建为 18×22 宏大殿堂 · 家具上限 +10" },
 }
 
 -- ---------------------------------------------------------------- 店内行为
@@ -223,8 +217,13 @@ Config.CUSTOMER_TYPES = {
       intents = { buy = 45, borrow = 15, read = 40 }, genres = { [3] = 2, [4] = 2, [1] = 1 }, minQ = 1 },
     { id = "bookworm",  name = "书虫",   weight = 10, budget = 600,
       intents = { buy = 75, borrow = 5, read = 20 }, genres = { [4] = 2, [5] = 2 }, minQ = 3, repWeight = 0.25 },
-    { id = "collector", name = "收藏家", weight = 3,  budget = 4000, unlockLv = 5, cabWeight = 2,
+    { id = "collector", name = "收藏家", weight = 3,  budget = 4000, unlockLv = 3, cabWeight = 2,
       intents = { buy = 92, borrow = 0, read = 8 }, genres = { [1] = 1, [3] = 2, [4] = 3, [5] = 2 }, minQ = 4, repWeight = 0.1 },
+}
+
+Config.CUSTOMER_NAMES = {
+    "林同学", "小周", "陈女士", "阿杰", "苏小姐", "老王",
+    "许同学", "白先生", "唐阿姨", "沈姑娘", "顾博士", "陆小姐",
 }
 
 Config.HAIR_COLORS = { { 58, 40, 32 }, { 30, 26, 24 }, { 150, 92, 46 }, { 222, 184, 96 }, { 120, 60, 40 }, { 90, 90, 100 } }
@@ -278,14 +277,20 @@ Config.DECOR_THEMES = {
       wash = { 240, 168, 90 }, washA = 14, bulb = { 255, 208, 120 }, swatch = { 232, 148, 72 } },
 }
 
-Config.NOTICE_VERSION = 4
+Config.NOTICE_VERSION = 6
 Config.NOTICES = {
-    { ver = 4, title = "v3.0 自由建造与高精像素焕新", lines = {
-        "1. 32-bit 高精像素场景全面重制，新增日光斜柱、灯晕与接触阴影",
-        "2. 毛坯起步自由建造：随时点击「装修」选购并摆放心仪家具与地毯",
-        "3. 金币直接扩建场地与家具容量，单指拖动、双指缩放自由布局",
-        "4. 家具数量越多客流容量越高，形成扩建→增设→增收的正循环",
-        "5. 书架、展台、展柜、阅读座随时调整，书本安全自动退库不丢失",
+    { ver = 6, title = "V17 暖阳手账与星级评定", lines = {
+        "1. 全新暖阳欧式手账顶栏与底栏实装",
+        "2. 改为 1~5 星书店评定体系",
+        "3. 集齐馆藏、氛围、口碑即可申请升星",
+        "4. 升星逐级解锁新盲盒与贵宾客群",
+    } },
+    { ver = 5, title = "v4.0 名著全藏与四阶书殿焕新", lines = {
+        "1. 116 部名著专属立体封面与万字精讲全部实装",
+        "2. 店铺扩建升级为四阶完整围合大书房，布局稳固保留",
+        "3. 打烊后改为纯手动「开门营业」，从容装修再开张",
+        "4. 全新分页补货与馆藏印章总览，大幅减少界面边框",
+        "5. 书架、展柜、阅读座随心摆放，退库自动还回库存",
     } },
 }
 

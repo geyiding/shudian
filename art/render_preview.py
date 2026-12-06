@@ -140,6 +140,26 @@ class Canvas:
                 _, cx, cy, r1, r2, c1, a1, c2, a2 = p
                 d = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
                 t = np.clip((d - r1) / max(1e-3, r2 - r1), 0, 1)
+            elif kind in ("B", "G"):
+                _, bx, by, bw, bh, br, bf, c1, a1, c2, a2 = p
+                cx = bx + bw * 0.5
+                cy = by + bh * 0.5
+                ex = max(0.0, bw * 0.5 - br)
+                ey = max(0.0, bh * 0.5 - br)
+                dx = np.abs(xx - cx) - ex
+                dy = np.abs(yy - cy) - ey
+                sd = np.minimum(np.maximum(dx, dy), 0.0) + np.sqrt(np.maximum(dx, 0.0) ** 2 + np.maximum(dy, 0.0) ** 2) - br
+                if kind == "B":
+                    t = np.clip((sd + bf * 0.5) / max(1e-3, bf), 0.0, 1.0)
+                else:
+                    sigma = max(1e-3, bf * 0.36)
+                    z = sd / (sigma * math.sqrt(2.0))
+                    az = np.abs(z)
+                    u = 1.0 / (1.0 + 0.3275911 * az)
+                    poly = (((((1.061405429 * u - 1.453152027) * u) + 1.421413741) * u - 0.284496736) * u + 0.254829592) * u
+                    erf_az = 1.0 - poly * np.exp(-az * az)
+                    erf_z = np.where(z >= 0.0, erf_az, -erf_az)
+                    t = np.clip(0.5 * (1.0 + erf_z), 0.0, 1.0)
             else:
                 _, x1_, y1_, x2_, y2_, c1, a1, c2, a2 = p
                 dx, dy = x2_ - x1_, y2_ - y1_
@@ -227,7 +247,8 @@ class Canvas:
     def stroke(self):
         rgb, a = self.scol
         paint = ("C", rgb, a)
-        sw = max(1, int(round(self.sw * abs(self.m[0]) * S)))
+        sc = math.hypot(self.m[0], self.m[1])
+        sw = max(1, int(round(self.sw * sc * S)))
         pad = sw + 2
         for shape in self.path:
             if shape[0] == "ARC":
@@ -261,6 +282,9 @@ class Canvas:
         tx, ty = self.xform_pt(x, y)
         ha = self.align & 7
         anchor = {1: "la", 2: "ma", 4: "ra"}.get(ha, "la")
+        sc = math.hypot(self.m[0], self.m[1])
+        ang = math.atan2(self.m[1], self.m[0])
+        is_rot = abs(ang) >= 1e-4
         if self.ff == "pixel":
             f = font("pixel", self.fs)
             l, t, r, b = f.getbbox(s, anchor=anchor)
@@ -269,18 +293,46 @@ class Canvas:
             d = ImageDraw.Draw(m)
             d.fontmode = "1"
             d.text((-l, -t), s, font=f, fill=255, anchor=anchor)
-            m = m.resize((w * S, h * S), Image.NEAREST)
-            self.blend(int(round((tx + l) * S)), int(round((ty + t) * S)), np.asarray(m, np.float32) / 255.0)
+            mul = S * (sc if is_rot else 1.0)
+            rw, rh = max(1, int(round(w * mul))), max(1, int(round(h * mul)))
+            m = m.resize((rw, rh), Image.NEAREST)
+            sl, st, sr, sb = l * mul, t * mul, r * mul, b * mul
+            if not is_rot:
+                self.blend(int(round(tx * S + sl)), int(round(ty * S + st)), np.asarray(m, np.float32) / 255.0)
+                return
         else:
-            sc = abs(self.m[0]) if self.is_axis_aligned() else 1.0
-            px_sz = max(8, int(round(self.fs * S * sc)))
+            px_sz = max(8, int(round(self.fs * S * (sc if (self.is_axis_aligned() or is_rot) else 1.0))))
             f = font(self.ff, px_sz)
             l, t, r, b = f.getbbox(s, anchor=anchor)
             w, h = max(1, r - l), max(1, b - t)
             m = Image.new("L", (w, h), 0)
             d = ImageDraw.Draw(m)
             d.text((-l, -t), s, font=f, fill=255, anchor=anchor)
-            self.blend(int(round(tx * S + l)), int(round(ty * S + t)), np.asarray(m, np.float32) / 255.0)
+            if not is_rot:
+                self.blend(int(round(tx * S + l)), int(round(ty * S + t)), np.asarray(m, np.float32) / 255.0)
+                return
+            sl, st, sr, sb = float(l), float(t), float(r), float(b)
+
+        cs, sn = math.cos(ang), math.sin(ang)
+        corners = ((sl, st), (sr, st), (sr, sb), (sl, sb))
+        rxs = [u * cs - v * sn for u, v in corners]
+        rys = [u * sn + v * cs for u, v in corners]
+        bx0 = int(math.floor(min(rxs))) - 1
+        by0 = int(math.floor(min(rys))) - 1
+        bx1 = int(math.ceil(max(rxs))) + 2
+        by1 = int(math.ceil(max(rys))) + 2
+        bw, bh = max(1, bx1 - bx0), max(1, by1 - by0)
+        # Map destination (dx, dy) -> source mask pixel (sx, sy) under inverse affine transform
+        data = (
+            cs,
+            sn,
+            bx0 * cs + by0 * sn - sl,
+            -sn,
+            cs,
+            -bx0 * sn + by0 * cs - st,
+        )
+        rm = m.transform((bw, bh), Image.AFFINE, data, resample=Image.BICUBIC)
+        self.blend(int(round(tx * S + bx0)), int(round(ty * S + by0)), np.asarray(rm, np.float32) / 255.0)
 
 
 def render(name):
@@ -329,18 +381,25 @@ def render(name):
             cv.scol = (rgb, a)
         elif op == "SW":
             cv.sw = float(rest)
-        elif op in ("FPR", "FPL"):
+        elif op in ("FPR", "FPL", "FPB", "FPG"):
             v = rest.split()
-            x1_, y1_ = cv.xform_pt(float(v[0]), float(v[1]))
-            sc = abs(cv.m[0])
-            if op == "FPR":
-                geo = [x1_ * S, y1_ * S, float(v[2]) * sc * S, float(v[3]) * sc * S]
+            sc = math.hypot(cv.m[0], cv.m[1])
+            if op in ("FPB", "FPG"):
+                bx_, by_ = cv.xform_pt(float(v[0]), float(v[1]))
+                geo = [bx_ * S, by_ * S, float(v[2]) * sc * S, float(v[3]) * sc * S, float(v[4]) * sc * S, float(v[5]) * sc * S]
+                c1, a1 = col([int(t) for t in v[6:10]])
+                c2, a2 = col([int(t) for t in v[10:14]])
+                cv.paint = (op[2],) + tuple(geo) + (c1, a1, c2, a2)
             else:
-                x2_, y2_ = cv.xform_pt(float(v[2]), float(v[3]))
-                geo = [x1_ * S, y1_ * S, x2_ * S, y2_ * S]
-            c1, a1 = col([int(t) for t in v[4:8]])
-            c2, a2 = col([int(t) for t in v[8:12]])
-            cv.paint = (op[2],) + tuple(geo) + (c1, a1, c2, a2)
+                x1_, y1_ = cv.xform_pt(float(v[0]), float(v[1]))
+                if op == "FPR":
+                    geo = [x1_ * S, y1_ * S, float(v[2]) * sc * S, float(v[3]) * sc * S]
+                else:
+                    x2_, y2_ = cv.xform_pt(float(v[2]), float(v[3]))
+                    geo = [x1_ * S, y1_ * S, x2_ * S, y2_ * S]
+                c1, a1 = col([int(t) for t in v[4:8]])
+                c2, a2 = col([int(t) for t in v[8:12]])
+                cv.paint = (op[2],) + tuple(geo) + (c1, a1, c2, a2)
         elif op == "IMG":
             v = rest.split()
             tex = load_tex(v[0])

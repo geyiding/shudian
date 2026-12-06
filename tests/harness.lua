@@ -64,7 +64,7 @@ function nvgGlobalAlpha(vg, a)
     check("nvgGlobalAlpha", vg, a)
     if a < -1e-6 or a > 1 + 1e-6 then error("nvgGlobalAlpha 越界 " .. a, 2) end
 end
-local RADIAL_PAINT, LINEAR_PAINT = { "radial" }, { "linear" }
+local RADIAL_PAINT, LINEAR_PAINT, BOX_PAINT = { "radial" }, { "linear" }, { "box" }
 function nvgRadialGradient(vg, cx, cy, r1, r2, c1, c2)
     check("nvgRadialGradient", vg, cx, cy, r1, r2, c1, c2)
     return RADIAL_PAINT
@@ -72,6 +72,14 @@ end
 function nvgLinearGradient(vg, x1, y1, x2, y2, c1, c2)
     check("nvgLinearGradient", vg, x1, y1, x2, y2, c1, c2)
     return LINEAR_PAINT
+end
+function nvgBoxGradient(vg, x, y, w, h, r, f, c1, c2)
+    check("nvgBoxGradient", vg, x, y, w, h, r, f, c1, c2)
+    return BOX_PAINT
+end
+function nvgBoxGradientGaussian(vg, x, y, w, h, r, f, c1, c2)
+    check("nvgBoxGradientGaussian", vg, x, y, w, h, r, f, c1, c2)
+    return BOX_PAINT
 end
 function nvgFontFace(vg, f)
     check("nvgFontFace", vg, f)
@@ -342,6 +350,8 @@ for _, w in ipairs(widgets) do
             w._layout = { x = 0, y = SH - 72, w = SW, h = 72 }
         elseif p.id == "btnBuild" then
             w._layout = { x = SW - 90, y = SH - 72 - 46, w = 82, h = 34 }
+        elseif p.id == "btnOpenDay" then
+            w._layout = { x = SW - 190, y = SH - 72 - 46, w = 94, h = 34 }
         elseif p.id == "guideBox" then
             w._layout = { x = 0, y = 44, w = SW, h = SH - 44 - 72 }
         elseif p.onClick and p.id == "navShop" then

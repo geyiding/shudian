@@ -12,8 +12,8 @@ local state = {
     z = 4, targetZ = 4, snapT = 0, snapFromZ = 4, snapDur = 0.15,
     vx = 0, vy = 0,
     vx0 = 0, vy0 = 0, vw = 360, vh = 664,
-    worldW = 144, worldH = 224, worldTop = -16,
-    defCx = 44, defCy = 148, defZ = 4,
+    worldLeft = 0, worldRight = 144, worldW = 144, worldH = 224, worldTop = -16,
+    defCx = 72, defCy = 150, defZ = 4.2,
     t = 0,
     dragging = false, pinch = false,
     movedPx = 0,
@@ -63,17 +63,17 @@ local function Bounds(z)
     z = z or state.z
     local halfW = state.vw * 0.5 / z
     local halfH = state.vh * 0.5 / z
-    local spanX = state.worldW
+    local spanX = state.worldRight - state.worldLeft
     local spanY = state.worldH - state.worldTop
     local minX, maxX, lockX
-    if (spanX + 32) * z <= state.vw then
-        local mid = spanX * 0.5
+    if (spanX + 28) * z <= state.vw then
+        local mid = (state.worldLeft + state.worldRight) * 0.5
         minX, maxX, lockX = mid, mid, true
     else
-        minX = -16 + halfW
-        maxX = state.worldW + 16 - halfW
+        minX = state.worldLeft - 14 + halfW
+        maxX = state.worldRight + 14 - halfW
         if minX > maxX then
-            local mid = spanX * 0.5
+            local mid = (state.worldLeft + state.worldRight) * 0.5
             minX, maxX, lockX = mid, mid, true
         else
             lockX = false
@@ -97,13 +97,33 @@ local function Bounds(z)
 end
 
 function Camera.Init(worldW, worldH, defCx, defCy, worldTop, defZ)
+    state.worldLeft = 0
+    state.worldRight = worldW or 144
     state.worldW = worldW or 144
     state.worldH = worldH or 224
     state.worldTop = worldTop or -16
-    state.defCx = defCx or (state.worldW * 0.5)
+    state.defCx = defCx or ((state.worldLeft + state.worldRight) * 0.5)
     state.defCy = defCy or (state.worldH * 0.5)
     state.defZ = defZ or 4
     Camera.Reset()
+end
+
+function Camera.SetRoomBounds(x0, topY, x1, bottomY, defCx, defCy, defZ, resetNow)
+    state.worldLeft = x0 or 0
+    state.worldRight = x1 or 144
+    state.worldW = state.worldRight
+    state.worldH = bottomY or 224
+    state.worldTop = topY or -16
+    if defCx then state.defCx = defCx end
+    if defCy then state.defCy = defCy end
+    if defZ then state.defZ = defZ end
+    if resetNow then
+        Camera.Reset()
+    else
+        local minX, maxX, minY, maxY, lx, ly = Bounds(state.z)
+        state.cx = lx and minX or Clamp(state.cx, minX, maxX)
+        state.cy = ly and minY or Clamp(state.cy, minY, maxY)
+    end
 end
 
 function Camera.Reset()

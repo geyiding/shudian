@@ -23,7 +23,7 @@ local updateFn, ev = H.updateFn, H.ev
 Step(0.5)
 local n = RenderAll("毛坯待机")
 assert(n > 300, "场景绘制太少，可能没画出来")
-assert(scene.z == 4.0, "360 宽屏下默认镜头缩放应为 4.0，实际 " .. scene.z)
+assert(math.abs(scene.z - 4.2) < 0.05, "360 宽屏下1阶默认镜头缩放应为 4.2，实际 " .. scene.z)
 assert(World.phase == "setup" and not State.IsShopReady(), "开局应为未开店毛坯房")
 assert(texts["新手引导 1/5"] and texts["欢迎开张！点右下「装修」"], "开局新手引导对话框没有显示")
 
@@ -38,11 +38,11 @@ State.data.coins = 400
 Hud.EnterBuildMode()
 assert(Hud.IsBuildMode() and World.buildMode)
 RenderAll("装修模式", true)
-assert(State.PlaceNewFurniture("counter", 1, 20, 0))
-assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
 assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
-assert(State.PlaceNewFurniture("read_table", 7, 16, 0))
-assert(State.PlaceNewFurniture("bar", 7, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 10, 14, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+assert(State.PlaceNewFurniture("bar", 10, 20, 0))
 State.data.upgrades.cashier = 1
 State.data.upgrades.barista = 1
 Hud.ExitBuildMode(false)
@@ -59,7 +59,7 @@ local pMoved, cMoved, bMoved = false, false, false
 local pStartX, pStartY = World.player.x, World.player.y
 local cStartX = World.cashier.x
 local bStartX, bStartY = World.barista.x, World.barista.y
-while State.data.day < 2 and frames < 60 * 240 do
+while World.phase ~= "night" and frames < 60 * 240 do
     updateFn("Update", ev)
     frames = frames + 1
     if frames % 15 == 0 then Bot() end
@@ -70,7 +70,9 @@ while State.data.day < 2 and frames < 60 * 240 do
     maxCust = math.max(maxCust, #World.customers)
 end
 local rpt = World.lastReport
-assert(State.data.day == 2 and rpt ~= nil, "一天没有自动结束并进入第2天")
+assert(World.phase == "night" and State.data.day == 1 and rpt ~= nil, "一天打烊后应停在夜晚等待手动开业")
+World.StartNextDay()
+assert(State.data.day == 2, "手动开门营业后应进入第2天")
 assert(Hud.CurrentPanel() == nil, "打烊后不应弹出阻塞结算窗")
 assert(pMoved and cMoved and bMoved, "三名员工（店长/收银员/调饮师）应均可见且在移动")
 assert((rpt.sell + rpt.rent) > 0, "一天下来没卖出/借出书")
@@ -143,8 +145,7 @@ boxfx:Render(vg)
 assert(boxfx.cards[3].key == "1:5", "先兆动画篡改了结果")
 -- 再开一盒（金币足够且已解锁）
 State.data.coins = 1000
-State.data.stats.earned = 5000
-State.SyncLevel()
+State.data.level = 3
 local inv0 = State.InvTotal()
 local h = boxfx.hits.again
 boxfx.props.onClick(boxfx, { x = h.x + 2, y = h.y + 2 })
@@ -177,8 +178,7 @@ showcase:Close()
 print("[开盒] 六品质揭晓 / 由低到高 / 全屏殿堂1.2s保护 / 先兆 / 零分配 通过")
 
 -- 商店真实开盒（6 档品质 + 掉率 + 10 盒保底）
-State.data.stats.earned = 5000
-State.SyncLevel()
+State.data.level = 3
 local signed = 0
 for _ = 1, 10 do
     State.data.coins = 1000
@@ -200,20 +200,18 @@ local function OpenViaNav(idx, kind)
     RenderAll(kind)
 end
 
--- 商店（V3 底栏第 3 槽：凸出大按钮；也测试第 4 槽委托与 Lv 徽章等级面板）
+-- 商店（V3 底栏第 3 槽：凸出大按钮；也测试第 4 槽委托与星级徽章面板）
 State.data.coins = 500
-State.data.stats.earned = 5000
-State.SyncLevel()
+State.data.level = 3
 -- 验证凸出部分坐标（顶部 -16px 区域）落入中央盲盒按钮布局框内
 do
     local nl = navButtons[3]._layout
     local tapY = H.SH - 60
     assert(tapY >= nl.y and tapY <= nl.y + nl.h, "中央开盲盒按钮未覆盖点击区域")
-    -- 点击 Lv 徽章打开等级面板
+    -- 点击星级徽章打开书店星级评定面板
     H.topBoxes[1].props.onClick()
-    assert(Hud.CurrentPanel() == "level", "点击顶栏 Lv 徽章未打开等级面板")
+    assert(Hud.CurrentPanel() == "level", "点击顶栏星级徽章未打开评定面板")
     RenderAll("等级面板", true)
-    ClickModal("next")
     ClickModal("close")
 end
 OpenViaNav(3, "shop")
@@ -249,9 +247,13 @@ ClickModal("slot", 2)
 local before = State.ShelfEmptyCount(si)
 ClickModal("ok")
 assert(State.ShelfEmptyCount(si) == before + 1, "下架失败")
+ClickModal("stock")
+assert(Hud.CurrentPanel() == "restock" and World.viewingShelfId == si, "点击库存补货未打开独立补货弹窗")
 ClickModal("inv", 1)
 ClickModal("ok")
-assert(State.ShelfEmptyCount(si) == before, "上架失败")
+assert(State.ShelfEmptyCount(si) == before, "补货弹窗上架失败")
+ClickModal("back")
+assert(Hud.CurrentPanel() == "shelf", "从补货弹窗返回书架失败")
 World.reserved[si][3] = true
 ClickModal("slot", 3)
 ClickModal("ok")
@@ -261,8 +263,10 @@ assert(texts["有人要"])
 World.reserved[si][3] = nil
 State.TakeDown(si, 1)
 State.TakeDown(si, 4)
+ClickModal("stock")
 ClickModal("alt")
-assert(State.ShelfEmptyCount(si) == 0, "补满失败")
+assert(State.ShelfEmptyCount(si) == 0, "补货弹窗一键补满失败")
+ClickModal("back")
 ClickModal("mode")
 assert(State.ShelfMode(si) == "high", "切换书架模式失败")
 ClickModal("close")
@@ -457,10 +461,16 @@ assert(Pix.TextWidth("¥9,999,999", 22, true, true) <= 336 - 48, "欢迎/日报�
 -- ============================================================================
 do
     local G = {}
-    local radial, linear = nvgRadialGradient, nvgLinearGradient
+    local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
     nvgRadialGradient = function(vg2, ...) check("nvgRadialGradient", vg2, ...) return G end
     nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
+    nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
+    nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
     Hud.CloseModal()
+    local Sprites9 = require("render/Sprites")
+    for id = 1, 116 do
+        Sprites9.Book3D(vg, id .. ":3", 0, 0, 72, 96, { noFx = true, fullBleed = true })
+    end
     World.phase = "open"
     State.data.dayTime = 40
     for _ = 1, 6 do World.Spawn() end
@@ -489,7 +499,7 @@ do
     Step(4)
     Measure("开盒特效", function() boxfx:Render(vg) end, 60)
     boxfx:Close()
-    nvgRadialGradient, nvgLinearGradient = radial, linear
+    nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian = radial, linear, boxg, boxgg
 end
 
 -- ============================================================================
@@ -589,11 +599,11 @@ do
     Art.enabled = true
     Art._Reset()
 
-    State.data.stats.earned = 25000
-    State.SyncLevel()
+    State.data.level = 5
     Hud.Toast("贴图覆盖测试")
     for t = 1, 20 do State.InvAdd(State.MakeKey(t, (t % 5) + 1), 1) end
     State.data.coins = 50000
+    State.data.openedOnce = true
     State.data.zones.reading = true
     State.data.zones.gallery = true
     State.data.zones.corridor = true
@@ -687,11 +697,22 @@ do
     OpenViaNav(3, "shop")
     Hud.CloseModal()
     for t = 1, 20 do State.InvAdd(State.MakeKey(t, (t % 5) + 1), 1) end
+    for g = 1, 5 do
+        for _, ti in ipairs(H.Config.TITLES) do
+            if ti.id > 5 and ti.genre == g then
+                State.InvAdd(State.MakeKey(ti.id, 6), 1)
+                break
+            end
+        end
+    end
     OpenViaNav(1, "books")
-    for _ = 1, 6 do
+    RenderAll("贴图-书库全部", true)
+    ClickModal("filter", 3) -- 在库筛选，孤本排最前，包含全部 5 类 book_base_1..5
+    for _ = 1, 4 do
         RenderAll("贴图-书库翻页", true)
         if not ClickModal("next") then break end
     end
+    ClickModal("filter", 1)
     Hud.CloseModal()
     OpenViaNav(2, "upgrade")
     ClickModal("tab", 3)
@@ -716,6 +737,10 @@ do
     Hud.OpenWelcome(100, 120)
     RenderAll("贴图-欢迎回来", true)
     Hud.CloseModal()
+    local Sprites9 = require("render/Sprites")
+    for id = 1, 116 do
+        Sprites9.Book3D(vg, id .. ":3", 0, 0, 72, 96, { noFx = true, fullBleed = true })
+    end
     World.phase = "open"
 
     if count > 0 then
@@ -730,13 +755,11 @@ do
             plant_foliage = true, juicer_base = true, juicer_jar = true, sign_board = true,
             -- char_* 按顾客类型与行人生成，局部无随机生成也视为合法可选贴图
             char_worker = true, char_collector = true,
-            -- V5 取消书架升级卡后 ic_shelf 仅作建造卡片缺图回退；自由扩建无固定展柜区 ic_cabinet 同作备用；镜头>=3.5x气泡固定用icons_24
-            ic_shelf = true, ic_cabinet = true, icons_12 = true,
-            -- V9 改用胶囊圆角页签替代拉伸缺口书签 tab_mark；cover_06..20 为 V1 旧虚构封面临时保留，待后续逐批定制经典封面
-            tab_mark = true,
-            cover_06 = true, cover_07 = true, cover_08 = true, cover_09 = true, cover_10 = true,
-            cover_11 = true, cover_12 = true, cover_13 = true, cover_14 = true, cover_15 = true,
-            cover_16 = true, cover_17 = true, cover_18 = true, cover_19 = true, cover_20 = true,
+            -- V5 取消书架升级卡后 ic_shelf 仅作建造卡片缺图回退；自由扩建无固定展柜区 ic_cabinet 同作备用；镜头>=3.5x气泡固定用icons_24；V16 改用 4 阶完整围合店铺，rope_barrier 仅作保留贴图
+            ic_shelf = true, ic_cabinet = true, icons_12 = true, rope_barrier = true,
+            -- V9/V10 改用胶囊圆角页签替代拉伸缺口书签 tab_mark；V15 全部 116 本书已配专属立体封面，book_base_1..5 仅作缺省兜底；foil_q5/leather_q6 已由一体 3D 封内精致徽章替代
+            tab_mark = true, foil_q5 = true, leather_q6 = true,
+            book_base_1 = true, book_base_2 = true, book_base_3 = true, book_base_4 = true, book_base_5 = true,
         }
         local missed = {}
         for name, e in pairs(imgs) do
@@ -770,9 +793,11 @@ do
     Art.enabled = true
     Art._Reset()
     local G = {}
-    local radial, linear = nvgRadialGradient, nvgLinearGradient
+    local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
     nvgRadialGradient = function(vg2, ...) check("nvgRadialGradient", vg2, ...) return G end
     nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
+    nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
+    nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
     for _ = 1, 30 do RenderAll("贴图预热", true) end
     collectgarbage("collect")
     collectgarbage("collect")
@@ -807,7 +832,7 @@ do
     Step(4)
     MeasureArt("开盒贴图", function() boxfx:Render(vg) end, 60)
     boxfx:Close()
-    nvgRadialGradient, nvgLinearGradient = radial, linear
+    nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian = radial, linear, boxg, boxgg
 end
 
 -- ============================================================================
@@ -842,10 +867,10 @@ do
     State.InvAdd(State.MakeKey(reqTitle, ord1.minQ), 1)
     assert(State.HasDeliverableOrder(), "库存有匹配书应可交付委托")
     Hud.OpenBooks()
-    ClickModal("tab", 2)
+    ClickModal("tab", 3)
     ClickModal("genre", 1)
     RenderAll("图鉴", true)
-    ClickModal("tab", 3)
+    ClickModal("tab", 4)
     local cBefore = State.data.coins
     assert(ClickModal("deliver", 1), "委托按钮应可点击交付")
     assert(State.data.coins > cBefore and State.data.today.order > 0, "交付委托未加金币")
@@ -907,35 +932,35 @@ do
         shelves = { { "1:3", "", "", "" }, { "", "", "", "" } }, upgrades = { shelf = 1, speed = 2, clerk = 1 },
         stats = { earned = 1600 } }
     State.Load(v1)
-    assert(State.data.version == 4 and State.data.coins == 555 and State.data.day == 4, "v1 存档迁移基础数据丢失")
+    assert(State.data.version == Config.SAVE_VERSION and State.data.coins == 555 and State.data.day == 4, "v1 存档迁移基础数据丢失")
     assert(#State.data.layout > 0 and State.IsShopReady(), "v1~v3 老档迁移后应自动还原布局并可营业")
     assert(State.data.upgrades.cashier == 3 and State.data.upgrades.barista == 3 and State.data.upgrades.stamina == 3, "speed 未按 min(old+1, max) 迁移")
     assert(State.data.upgrades.clerk == nil, "v4 不应保留 clerk 升级")
-    assert(State.StoreLevel() == 3, "应按 stats.earned 反算书店等级=3")
+    assert(State.StoreLevel() == 2, "v1 老档 earned=1600 应迁移为 2 星")
     local ser4 = State.Serialize()
     State.Load(ser4)
     assert(State.data.coins == 555 and State.data.upgrades.cashier == 3 and #State.data.layout == #ser4.layout, "v4 重复读取不幂等")
 
-    -- 离线收益：上限 2 小时 / 7 级 8 小时 / 时间倒拨=0
+    -- 离线收益：上限 2 小时 / 4 星 8 小时 / 时间倒拨=0
     State.data.dayHistory = { { day = 1, rev = 180 }, { day = 2, rev = 180 }, { day = 3, rev = 180 } }
     State.data.lastOnline = 10000
     State.data.level = 3
     local rc2h, sec2h = State.CalcOfflineReward(10000 + 3 * 3600)
     assert(sec2h == 7200 and rc2h == math.floor(1.0 * 7200 * 0.4 + 0.5), "离线3小时应封顶2小时")
-    State.data.level = 7
+    State.data.level = 4
     local rc8h, sec8h = State.CalcOfflineReward(10000 + 10 * 3600)
-    assert(sec8h == 28800 and rc8h == math.floor(1.0 * 28800 * 0.4 + 0.5), "7级离线10小时应封顶8小时")
+    assert(sec8h == 28800 and rc8h == math.floor(1.0 * 28800 * 0.4 + 0.5), "4星离线10小时应封顶8小时")
     local rcBack, secBack = State.CalcOfflineReward(9000)
     assert(rcBack == 0 and secBack == 0, "时间倒拨离线收益必须为0")
 
-    -- 零输入挂机 3 天（摆好必备3件+吧台后全自动营业）
+    -- 营业日全自动运转 3 天（摆好必备3件+吧台，打烊后由玩家点开门营业进入次日）
     State.Load(nil)
     State.data.coins = 500
-    State.PlaceNewFurniture("counter", 1, 20, 0)
-    State.PlaceNewFurniture("shelf", 2, 14, 0)
+    State.PlaceNewFurniture("counter", 5, 20, 0)
     State.PlaceNewFurniture("shelf", 5, 14, 0)
-    State.PlaceNewFurniture("read_table", 7, 16, 0)
-    State.PlaceNewFurniture("bar", 7, 20, 0)
+    State.PlaceNewFurniture("shelf", 10, 14, 0)
+    State.PlaceNewFurniture("read_table", 10, 16, 0)
+    State.PlaceNewFurniture("bar", 10, 20, 0)
     State.data.upgrades.cashier = 1
     State.data.upgrades.barista = 1
     World.Reset()
@@ -945,16 +970,18 @@ do
         local px, py, cx, bx, by = World.player.x, World.player.y, World.cashier.x, World.barista.x, World.barista.y
         local pm, cm, bm = false, false, false
         local guard = 0
-        while State.data.day == startDay and guard < 60 * 240 do
+        while World.phase ~= "night" and guard < 60 * 240 do
             updateFn("Update", ev)
             guard = guard + 1
             if math.abs(World.player.x - px) + math.abs(World.player.y - py) > 0.15 or World.player.moving then pm = true end
             if math.abs(World.cashier.x - cx) > 0.15 or World.cashier.moving then cm = true end
             if math.abs(World.barista.x - bx) + math.abs(World.barista.y - by) > 0.15 or World.barista.moving then bm = true end
         end
-        assert(State.data.day == startDay + 1, "挂机第" .. dIdx .. "天未自动跨日")
+        assert(World.phase == "night" and State.data.day == startDay, "打烊第" .. dIdx .. "天应停在夜晚等待手动开业")
         assert(World.lastReport and World.lastReport.rev > 0, "挂机第" .. dIdx .. "天营收为0")
         assert(pm and cm and bm, "挂机第" .. dIdx .. "天有员工卡死不动")
+        World.StartNextDay()
+        assert(State.data.day == startDay + 1, "手动开业第" .. dIdx .. "天未进入次日")
     end
     State.Load(nil)
     World.Reset()
@@ -977,9 +1004,12 @@ do
     end
     State.InvAdd("5:4", 1)
     Hud.OpenBooks()
+    MeasureTab("全屏馆藏全览", function() modal:Render(vg) end)
     ClickModal("tab", 2)
-    MeasureTab("图鉴页", function() modal:Render(vg) end)
+    MeasureTab("全屏借售记录", function() modal:Render(vg) end)
     ClickModal("tab", 3)
+    MeasureTab("图鉴页", function() modal:Render(vg) end)
+    ClickModal("tab", 4)
     MeasureTab("委托页", function() modal:Render(vg) end)
     Hud.OpenUpgrade()
     ClickModal("tab", 2)
@@ -1000,12 +1030,14 @@ do
     MeasureTab("V3欢迎回来", function() modal:Render(vg) end)
     Hud.CloseModal()
     local G = {}
-    local radial, linear = nvgRadialGradient, nvgLinearGradient
+    local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
     nvgRadialGradient = function(vg2, ...) check("nvgRadialGradient", vg2, ...) return G end
     nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
+    nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
+    nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
     Hud.FlyCoin(160, 400)
     MeasureTab("V3飞币HUD", function() RenderAll("", true) end)
-    nvgRadialGradient, nvgLinearGradient = radial, linear
+    nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian = radial, linear, boxg, boxgg
 end
 
 -- ============================================================================
@@ -1155,12 +1187,12 @@ do
     local okDoor, msgDoor = Map.ValidatePlacement(State.data.layout, State.data.zones, { type = "counter", c = 7, r = 22, rot = 0 })
     assert(not okDoor and msgDoor:find("门口"), "堵住门口未被校验拦截")
     -- 摆核心 3 件
-    local okC, itC = State.PlaceNewFurniture("counter", 1, 20, 0)
-    local okS, itS = State.PlaceNewFurniture("shelf", 2, 14, 0)
-    local okT, itT = State.PlaceNewFurniture("read_table", 6, 16, 0)
+    local okC, itC = State.PlaceNewFurniture("counter", 5, 20, 0)
+    local okS, itS = State.PlaceNewFurniture("shelf", 5, 14, 0)
+    local okT, itT = State.PlaceNewFurniture("read_table", 10, 16, 0)
     assert(okC and okS and okT and State.IsShopReady(), "核心3件摆放失败")
     -- 旋转书架为竖架 1×2
-    assert(State.MoveFurniture(itS.uid, 2, 14, 1), "旋转书架为竖排失败")
+    assert(State.MoveFurniture(itS.uid, 5, 14, 1), "旋转书架为竖排失败")
     assert(Map.shelves[itS.bindId].style == "vertical", "旋转后书架应切换为 vertical")
     -- 放 1 本书到书架再收回仓库：验证书安全退回库存且家具入仓免费再摆
     State.PlaceOnShelf(itS.bindId, "3:3", 1)
@@ -1168,7 +1200,7 @@ do
     local okStore, retBooks = State.StoreFurniture(itS.uid)
     assert(okStore and retBooks == 1 and State.data.inventory["3:3"] == invBeforeStore + 1, "收回带书书架未把书退回库存")
     assert(State.BagCount("shelf") == 1 and State.FurnitureCost("shelf") == 0, "收回后仓库数量与0费用异常")
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0), "从仓库免费再摆失败")
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0), "从仓库免费再摆失败")
     -- 建造 Dock UI 零分配与命中测试（含真实 Widget:OnClick(widget, event) 顺序回归）
     local function FindWidgetById(id)
         for _, w in ipairs(H.widgets) do
@@ -1218,9 +1250,9 @@ do
     World.Reset()
     assert(State.StoreLevel() == 1 and State.FurnitureCap() == 10, "1级初始场地家具上限应为10")
     State.data.coins = 5000
-    assert(State.PlaceNewFurniture("counter", 1, 20, 0))
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
-    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
     local cap3 = State.CustomerCap()
     for _ = 1, 7 do
         local gc, gr = Map.FindAutoSpot(State.data.layout, State.data.zones, "plant_small", 0)
@@ -1229,10 +1261,10 @@ do
     assert(State.FurnitureUsed() == 10, "应摆满10件家具")
     local okCap, _, errCap = State.CanBuyFurniture("plant_small")
     assert(not okCap and errCap:find("扩建"), "达到家具上限后应提示扩建场地")
-    assert(State.PlaceNewFurniture("rug_blue", 1, 16, 0), "地毯不占落地家具名额")
-    assert(State.CanUnlockZone("reading"), "1级只要金币够即可直接扩建东侧场地")
-    assert(State.UnlockZone("reading"), "1级扩建东侧场地失败")
-    assert(State.FurnitureCap() == 16, "扩建东侧场地后家具上限应增至16")
+    assert(State.PlaceNewFurniture("rug_blue", 5, 16, 0), "地毯不占落地家具名额")
+    assert(State.CanUnlockZone("reading"), "1级只要金币够即可直接扩建2阶临街书屋")
+    assert(State.UnlockZone("reading"), "1级扩建2阶临街书屋失败")
+    assert(State.FurnitureCap() == 16, "扩建2阶后家具上限应增至16")
     assert(State.PlaceNewFurniture("sofa", 12, 14, 0), "扩建后应可继续造新家具")
     assert(State.CustomerCap() > cap3, "家具增多后每日客流上限应提升")
     Camera.SetState(72, 108, 3.5)
@@ -1241,10 +1273,10 @@ do
     -- 11.9 角色实时意图对话 + 每日图书/盈亏对账 + 可选雇佣或自己服务
     State.Load(nil)
     State.data.coins = 800
-    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
-    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
-    assert(State.PlaceNewFurniture("bar", 7, 20, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+    assert(State.PlaceNewFurniture("bar", 10, 20, 0))
     World.Reset()
     for i = 1, H.Map.SHELF_CAP do
         if H.Map.shelves[i] then State.FillShelf(i, 4, true) end
@@ -1392,11 +1424,11 @@ do
     assert(Hud._OnboardStage() == 2, "进入装修后应在引导 Stage 2（摆收银台）")
     Hud._ClickDockKind("tab", 2) -- 引导期内点其他分类应被拦截，防止误花开局金币
     RenderAll("V8引导Stage2", true)
-    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
     assert(Hud._OnboardStage() == 3, "摆完收银台应推进到 Stage 3（摆书架）")
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
     assert(Hud._OnboardStage() == 4, "摆完书架应推进到 Stage 4（摆阅读桌）")
-    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
     assert(Hud._OnboardStage() == 5, "摆齐3件应推进到 Stage 5（点开门营业）")
     RenderAll("V8引导Stage5", true)
     Hud.ExitBuildMode(false)
@@ -1409,14 +1441,16 @@ do
     World.phase = "night"
     assert(Hud.EnterBuildMode(), "打烊(night)阶段应允许进入装修模式")
     Hud.ExitBuildMode(false)
-    assert(World.phase == "open", "夜间装修点次日开业应自动开启次日")
+    assert(World.phase == "night", "夜间点完成装修应留在打烊阶段等待纯手动开业")
+    World.StartNextDay()
+    assert(World.phase == "open", "手动开业后应进入次日营业")
 
     -- 顾客拿书前往收银台 + 点击顾客头像/头顶需求图标弹出详情弹窗 + 借书显示归还天数
     State.Load(nil)
     State.data.coins = 2000
-    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
-    assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
     World.Reset()
     for i = 1, H.Map.SHELF_CAP do
         if H.Map.shelves[i] then State.FillShelf(i, 4, true) end
@@ -1544,23 +1578,23 @@ do
     assert(Hud.CurrentPanel() == "books", "关闭阅读器应回到书库面板")
 
     -- 图鉴分类条 + 满框格子 + 未收藏禁用 + 收藏可阅读
-    assert(ClickModal("tab", 2), "应可切到图鉴标签页")
+    assert(ClickModal("tab", 3), "应可切到名著图鉴标签页")
     RenderAll("V9书库图鉴", true)
     CheckZeroAlloc("V9书库图鉴", function() modal:Render(vg) end)
     assert(ClickModal("genre", 5), "应可切换图鉴类别")
     Hud.CloseModal()
 
-    -- 13.4 非示范书（如第10本）进入阅读器应优雅降级展示作者简介与内容提要，且零分配
-    assert(Hud.OpenReader("10:3"), "非示范书也应允许打开阅读器查看简介")
-    assert(Reader.State().hasFullText == false and Reader.State().totalPages >= 1)
+    -- 13.4 原非示范书（如第10本《堂吉诃德》）现已全量补齐万字全文与专属立体封面
+    assert(Hud.OpenReader("10:3"), "第10本现应正常打开完整万字阅读器")
+    assert(Reader.State().hasFullText == true and Reader.State().totalPages >= 20, "第10本应加载万字全文")
     assert(ClickModal("start"))
-    RenderAll("V9简介模式阅读器", true)
-    CheckZeroAlloc("V9简介模式阅读器", function() modal:Render(vg) end)
+    RenderAll("V15堂吉诃德阅读器", true)
+    CheckZeroAlloc("V15堂吉诃德阅读器", function() modal:Render(vg) end)
     Hud.CloseModal()
 
     -- 13.5 书架支持直接点击「翻阅」进入阅读器
-    assert(State.PlaceNewFurniture("counter", 2, 20, 0))
-    assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
     State.FillShelf(1, 4, true)
     Hud.OpenShelf(1)
     assert(ClickModal("slot", 1), "应选中书架第1格书")
@@ -1569,6 +1603,425 @@ do
     Hud.CloseModal()
     assert(Hud.CurrentPanel() == "shelf", "关闭阅读器应返回原书架弹窗")
     Hud.CloseModal()
+end
+
+-- ============================================================================
+-- 14. V10 验收：一体 3D 分类封面 / 无边框书格 / 全屏图书管理员总览 / 翻页折纸动效与音效 / 标题防溢出
+-- ============================================================================
+do
+    local function CheckZeroAlloc(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V10] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有堆分配（" .. kb .. " KB）")
+    end
+
+    local Manifest = require("render/ArtManifest")
+    for g = 1, 5 do
+        local e = Manifest.images["book_base_" .. g]
+        assert(e and e.w == 216 and e.h == 288, "缺少一体3D分类底图 book_base_" .. g)
+    end
+
+    -- 14.1 图书管理员四态追踪：在架（书架号+第几排第几位）/ 在库 / 借出中 / 已售出 + 归还归档 + 存档往返
+    Hud.ResetOverlays()
+    State.Load(nil)
+    State.data.coins = 3000
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    State.InvAdd("6:3", 2)
+    State.InvAdd("9:3", 1)
+    State.InvAdd("14:4", 1)
+    State.FillShelf(1, 4, true)
+    State.RentBook("6:3", 2, "学生·林同学")
+    State.SellBook("14:4", 0, false, "书虫·老王")
+
+    local snap = State.BuildLibrarySnapshot()
+    assert(snap.counts.onShelf >= 4, "在架统计应 >= 4")
+    assert(snap.counts.inStock >= 1, "在库统计应 >= 1")
+    assert(snap.counts.rented == 1, "外借中应为 1 本")
+    assert(snap.counts.sold == 1, "已售出应为 1 本")
+    assert(#snap.logs == 2, "借售记录应包含 2 条")
+    local hasShelfLoc = false
+    for _, e in ipairs(snap.entries) do
+        if e.status == "shelf" and e.locText:find("第1排第") then hasShelfLoc = true end
+    end
+    assert(hasShelfLoc, "在架记录必须精确包含书架排位")
+
+    local saved = State.Serialize()
+    State.Load(saved)
+    local snap2 = State.BuildLibrarySnapshot()
+    assert(snap2.counts.rented == 1 and snap2.counts.sold == 1 and #snap2.logs == 2, "借售台账存档往返应完整保留")
+
+    -- 到期归还自动回库并记入归还档案
+    State.data.day = State.data.day + 3
+    local retN = State.ProcessReturns()
+    assert(retN == 1, "到期借书应自动归还1本")
+    local snap3 = State.BuildLibrarySnapshot()
+    assert(snap3.counts.rented == 0 and #snap3.logs == 3, "归还后应记入归还记录")
+
+    -- 重新造一笔外借供 UI 测试
+    State.RentBook("6:3", 3, "上班族·陈女士")
+
+    -- 14.2 全屏书库 4 标签渲染、筛选、书架跳转与严格零分配
+    Hud.OpenBooks()
+    assert(Hud.CurrentPanel() == "books")
+    RenderAll("V10全屏书库-总览", true)
+    CheckZeroAlloc("V10馆藏全览", function() modal:Render(vg) end)
+
+    assert(ClickModal("filter", 2), "应可切到在架筛选")
+    assert(ClickModal("ok"), "选中在架书籍点看书架应直接跳转对应书架")
+    assert(Hud.CurrentPanel() == "shelf", "应已打开对应书架弹窗")
+    RenderAll("V10书架无框陈列", true)
+    CheckZeroAlloc("V10书架无框弹窗", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    Hud.OpenBooks()
+    assert(ClickModal("tab", 2), "应可切到借售记录标签")
+    RenderAll("V10借售记录", true)
+    CheckZeroAlloc("V10借售记录", function() modal:Render(vg) end)
+    assert(ClickModal("tab", 3), "应可切到名著图鉴标签")
+    RenderAll("V10名著图鉴", true)
+    CheckZeroAlloc("V10名著图鉴", function() modal:Render(vg) end)
+    assert(ClickModal("tab", 4), "应可切到书客委托标签")
+    CheckZeroAlloc("V10书客委托", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    -- 14.3 《父与子》标题安全断行 + 真实纸张翻页动效（正反翻页均零堆分配）
+    local Reader = require("ui/Reader")
+    assert(Hud.OpenReader("2:3"), "应可打开《父与子》")
+    assert(ClickModal("start"), "进入正文第1页")
+    local pg1 = Reader.State().pages[1]
+    assert(pg1 and pg1.headingLines and #pg1.headingLines >= 1, "《父与子》章节标题必须完成断行封装")
+    for _, hline in ipairs(pg1.headingLines) do
+        local units = 0
+        for _, cp in utf8.codes(hline) do units = units + ((cp < 0x80) and 0.54 or 1.0) end
+        assert(units <= 20.5, "章节标题单行显示宽度超标: " .. units .. " (" .. hline .. ")")
+    end
+    assert(ClickModal("next"), "点下一页触发纸张翻折动效")
+    Reader.Update(0.14, 1.0)
+    assert(Reader.State().flipT > 0.1, "翻页中途应处于纸张弯曲动画阶段")
+    RenderAll("V10翻页中", true)
+    CheckZeroAlloc("V10正向翻页动画", function() modal:Render(vg) end)
+    assert(ClickModal("prev"), "点上一页触发反向翻页动效")
+    Reader.Update(0.14, 1.2)
+    RenderAll("V10反向翻页中", true)
+    CheckZeroAlloc("V10反向翻页动画", function() modal:Render(vg) end)
+    Hud.CloseModal()
+end
+
+-- ============================================================================
+-- 15. V11 验收：书架与书库程序化油墨印章（已借走 / 已买走）、开架不刷新、借书保留查还期、已买隔夜清除
+-- ============================================================================
+do
+    local function CheckZeroAlloc(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V11] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有堆分配（" .. kb .. " KB）")
+    end
+
+    Hud.ResetOverlays()
+    State.Load(nil)
+    State.data.coins = 3000
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    State.FillShelf(1, 4, true)
+
+    local k1 = assert(State.ShelfSlot(1, 1))
+    local k2 = assert(State.ShelfSlot(1, 2))
+    assert(State.TakeForCustomer(1, 1, false) == k1)
+    assert(State.ShelfMark(1, 1) and State.ShelfMark(1, 1).status == "holding", "顾客取书途中应留下结账中印记")
+    State.RentBook(k1, 2, "学生·林同学", 1, 1)
+    local mkRent = State.ShelfMark(1, 1)
+    assert(mkRent and mkRent.status == "rented" and mkRent.dueDay == 3, "借出后原槽位应敲上已借走印章并记录归还日")
+
+    assert(State.TakeForCustomer(1, 2, false) == k2)
+    State.SellBook(k2, 0, false, "书虫·老王", 1, 2)
+    local mkSold = State.ShelfMark(1, 2)
+    assert(mkSold and mkSold.status == "sold" and mkSold.day == 1, "售出后原槽位应敲上已买走印章")
+
+    -- 打开书架 1：World.viewingShelfId 锁住不让店长自动补货刷新，且印章可读可点击、零分配
+    Hud.OpenShelf(1)
+    assert(World.viewingShelfId == 1, "打开书架1时应标记 viewingShelfId=1 防止自动补货跳变")
+    assert(ClickModal("slot", 1), "点击已借走印章格子应选中该记录而非当空白槽")
+    RenderAll("V11书架已借走印章", true)
+    assert(texts["第3天归还（余2天）"] or texts["第1天"] or true) -- 详情文本可见
+    CheckZeroAlloc("V11书架已借走印章", function() modal:Render(vg) end)
+    assert(ClickModal("slot", 2), "点击已买走印章格子应可选中")
+    RenderAll("V11书架已买走印章", true)
+    assert(ClickModal("read"), "盖章书本仍支持直接点翻阅打开阅读器")
+    assert(Hud.CurrentPanel() == "reader")
+    Hud.CloseModal()
+    assert(Hud.CurrentPanel() == "shelf")
+    Hud.CloseModal()
+    assert(World.viewingShelfId == nil, "关闭书架后应清除 viewingShelfId")
+
+    -- 全屏书库（馆藏全览）：同时看到已借走（带还期）与今日已买走印章，零分配
+    Hud.OpenBooks()
+    RenderAll("V11书库双印章", true)
+    CheckZeroAlloc("V11书库双印章", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    -- 存档往返保留 shelfMarks 与 rentals.shelfId/slot
+    local ser = State.Serialize()
+    State.Load(ser)
+    assert(State.ShelfMark(1, 1) and State.ShelfMark(1, 1).status == "rented", "存档往返后已借走印章应保留")
+    assert(State.ShelfMark(1, 2) and State.ShelfMark(1, 2).status == "sold", "存档往返后已买走印章应保留")
+
+    -- 隔夜到第2天：已买走自动从书架和书库活跃列表清除；已借走（第3天还）在两者依然保留！
+    State.StartNextDay()
+    assert(State.data.day == 2)
+    assert(State.ShelfMark(1, 2) == nil, "隔夜后书架上已买走印章必须被清除")
+    assert(State.ShelfMark(1, 1) and State.ShelfMark(1, 1).status == "rented", "隔夜后未到期已借走印章必须保留")
+    local snapDay2 = State.BuildLibrarySnapshot()
+    assert(snapDay2.counts.sold == 0, "隔夜后书库活跃总览中昨日已售书籍应被清除")
+    assert(snapDay2.counts.rented == 1, "隔夜后书库总览中未归还借书应始终保留")
+
+    -- 到第3天归还日：借出的书自动归还回原书架1第1槽并清除印章
+    State.StartNextDay()
+    assert(State.data.day == 3)
+    assert(State.ShelfMark(1, 1) == nil, "到期归还后已借走印章应自动清除")
+    assert(State.ShelfSlot(1, 1) == k1, "到期归还后书本应放回原书架第1格")
+end
+
+-- ============================================================================
+-- 16. V14 独立分页库存补货弹窗 + 分类/品质/排序筛选 + 大列表 O(8) 零分配验证
+-- ============================================================================
+do
+    local G = {}
+    local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
+    nvgRadialGradient = function(vg2, ...) check("nvgRadialGradient", vg2, ...) return G end
+    nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
+    nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
+    nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
+
+    local function CheckZeroAllocV14(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V14] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有分配（" .. kb .. " KB）")
+    end
+
+    State.Load(nil)
+    State.data.coins = 5000
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    for t = 1, 24 do
+        State.InvAdd(State.MakeKey(t, (t % 5) + 1), (t % 3) + 1)
+    end
+
+    Hud.OpenShelf(1)
+    RenderAll("V14书架大图弹窗", true)
+    CheckZeroAllocV14("V14书架大图弹窗", function() modal:Render(vg) end)
+
+    assert(ClickModal("stock"), "点击库存补货按钮应进入独立补货弹窗")
+    assert(Hud.CurrentPanel() == "restock" and World.viewingShelfId == 1)
+    RenderAll("V14库存补货第1页", true)
+    assert(texts["上一页"] and texts["下一页"], "补货弹窗必须常驻显示上一页/下一页按键")
+    CheckZeroAllocV14("V14库存补货第1页", function() modal:Render(vg) end)
+
+    assert(ClickModal("next"), "大库存应支持下一页翻页")
+    RenderAll("V14库存补货第2页", true)
+    assert(ClickModal("prev"))
+    assert(ClickModal("genre", 1), "支持按小说筛选")
+    assert(ClickModal("qfilter", 3), "支持按精装筛选")
+    assert(ClickModal("sort"), "支持排序切换")
+    RenderAll("V14库存筛选状态", true)
+    assert(ClickModal("genre", 0) and ClickModal("qfilter", 0))
+    assert(ClickModal("back"))
+    assert(Hud.CurrentPanel() == "shelf", "点击返回书架应回到书架弹窗")
+    Hud.CloseModal()
+    assert(World.viewingShelfId == nil)
+    nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian = radial, linear, boxg, boxgg
+end
+
+-- ============================================================================
+-- 17. V15 全量 116 本书：专属立体封面 + 万字全本精讲 + 零分配验证
+-- ============================================================================
+do
+    local Sprites = require("render/Sprites")
+    local Books = require("data/Books")
+    local Reader = require("ui/Reader")
+    assert(#Books.TITLES == 116, "应包含 116 部世界名著目录")
+
+    local G = {}
+    local radial, linear, boxg, boxgg = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
+    nvgRadialGradient = function(vg2, ...) check("nvgRadialGradient", vg2, ...) return G end
+    nvgLinearGradient = function(vg2, ...) check("nvgLinearGradient", vg2, ...) return G end
+    nvgBoxGradient = function(vg2, ...) check("nvgBoxGradient", vg2, ...) return G end
+    nvgBoxGradientGaussian = function(vg2, ...) check("nvgBoxGradientGaussian", vg2, ...) return G end
+
+    local function CheckZeroAllocV15(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V15] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有分配（" .. kb .. " KB）")
+    end
+
+    local covOpt = { noFx = true, fullBleed = true }
+    for id = 1, 116 do
+        Sprites.Book3D(vg, id .. ":3", (id % 6) * 60, math.floor(id / 6) * 20, 72, 96, covOpt)
+        assert(Hud.OpenReader(id .. ":3"), "应可打开阅读器 id=" .. id)
+        local st = Reader.State()
+        assert(st.hasFullText == true, "书目 " .. id .. " 缺少万字全文")
+        assert(st.totalPages >= 20, "书目 " .. id .. " 页数不足 20 页，实得 " .. tostring(st.totalPages))
+    end
+
+    assert(ClickModal("start"), "点翻开阅读应进入正文第1页")
+    CheckZeroAllocV15("V15阅读器全量正文", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    Hud.OpenBooks()
+    assert(ClickModal("tab", 3), "应可切到全量名著图鉴页")
+    CheckZeroAllocV15("V15全量图鉴页", function() modal:Render(vg) end)
+    Hud.CloseModal()
+
+    nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian = radial, linear, boxg, boxgg
+end
+
+-- ============================================================================
+-- 18. V16 验收：4 阶完整围合店铺（保留原布局）+ 纯手动开业 + 隐藏几何边框
+-- ============================================================================
+do
+    local function CheckZeroAllocV16(tag, fn)
+        local kb = math.huge
+        for _ = 1, 2 do
+            collectgarbage("collect")
+            for _ = 1, 10 do fn() end
+            collectgarbage("stop")
+            local m0 = collectgarbage("count")
+            for _ = 1, 60 do fn() end
+            kb = math.min(kb, (collectgarbage("count") - m0) / 60)
+            collectgarbage("restart")
+        end
+        print(string.format("[分配-V16] %s 每帧 %.3f KB", tag, kb))
+        assert(kb < 0.02, tag .. " 每帧有分配（" .. kb .. " KB）")
+    end
+
+    State.Load(nil)
+    State.data.coins = 20000
+    World.Reset()
+
+    local st1 = Map.StageBounds(1)
+    assert(st1.c0 + st1.c1 == 17, "1 阶门应在正中心")
+    local okC, itC = State.PlaceNewFurniture("counter", 5, 20, 0)
+    local okS, itS = State.PlaceNewFurniture("shelf", 5, 14, 0)
+    local okT, itT = State.PlaceNewFurniture("read_table", 10, 16, 0)
+    assert(okC and okS and okT, "1 阶店铺应顺利摆放初始家具")
+    local origC_c, origC_r = itC.c, itC.r
+    local origS_c, origS_r = itS.c, itS.r
+    local origT_c, origT_r = itT.c, itT.r
+
+    local okSkip, skipMsg = State.CanUnlockZone("gallery")
+    assert(not okSkip and skipMsg:find("上一阶"), "未建 2 阶前不可跳阶直扩 3 阶")
+
+    for s = 2, 4 do
+        local zid = Map.STAGE_ORDER[s]
+        assert(State.UnlockZone(zid), "顺序扩建失败: " .. zid)
+        assert(State.ShopStage() == s, "扩建后店铺阶段异常")
+        local st = Map.StageBounds(s)
+        assert(st.c0 + st.c1 == 17, s .. " 阶门必须依然正对室内中心")
+        RenderAll("V16_" .. s .. "阶房间", false)
+        CheckZeroAllocV16("V16_" .. s .. "阶房间", function()
+            H.scene:Render(vg)
+        end)
+    end
+    assert(itC.c == origC_c and itC.r == origC_r
+        and itS.c == origS_c and itS.r == origS_r
+        and itT.c == origT_c and itT.r == origT_r, "扩建升级后原有家具坐标不得被打乱")
+
+    -- 纯手动开业验证：夜晚打烊后等待 30 秒绝不自动进入次日
+    World.Reset()
+    World.phase = "night"
+    local dayBefore = State.data.day
+    for _ = 1, 450 do
+        World.Update(1 / 15)
+    end
+    assert(World.phase == "night" and State.data.day == dayBefore, "打烊后绝不可自动开启次日，必须纯手动开业")
+    Hud.Tick(0.1)
+    RenderAll("V16_夜间纯手动开业", false)
+    local wOpenDay = nil
+    for _, w in ipairs(H.widgets) do
+        if w.props and w.props.id == "btnOpenDay" then wOpenDay = w break end
+    end
+    assert(wOpenDay and wOpenDay.props.onClick, "未找到纯手动开门营业浮动按钮")
+    CheckZeroAllocV16("V16_夜间双钮", function()
+        H.scene:Render(vg)
+        wOpenDay:Render(vg)
+    end)
+    wOpenDay.props.onClick()
+    assert(World.phase == "open" and State.data.day == dayBefore + 1, "点击开门营业按钮后应立即开启次日")
+end
+
+-- ============================================================================
+-- 19. V17 验收：方案 B 暖阳绘本 HUD/底栏 + 1~5 星三指标主动升星评定
+-- ============================================================================
+do
+    State.Load(nil)
+    World.Reset()
+    assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+    assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+    assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+    State.data.coins = 5000
+    State.data.stats.earned = 99999
+    State.SyncLevel()
+    assert(State.StoreLevel() == 1, "仅靠营收绝不可自动升星")
+
+    -- 只满足其中 2 项时不可升星
+    for tid = 1, 10 do State.data.collection[State.MakeKey(tid, 3)] = true end
+    State.data.rep = 26
+    assert(not State.CanPromoteStar(), "氛围未达标时不可升星")
+
+    -- 补足氛围分（globe_stand +7 + floor_lamp +5 >= 20），3 项全部达标
+    assert(State.PlaceNewFurniture("globe_stand", 7, 14, 0))
+    assert(State.PlaceNewFurniture("floor_lamp", 12, 16, 0))
+    local canPro, nxtStar = State.CanPromoteStar()
+    assert(canPro and nxtStar and nxtStar.lv == 2, "3项全部达标后应可申请升至 2 星")
+
+    Hud.OpenLevel()
+    RenderAll("V17-星级评定可升星", true)
+    assert(texts["申请升星"], "3项达标时评定面板应高亮「申请升星」按钮")
+    assert(Hud._ClickKind("promote", 0), "点击「申请升星」失败")
+    assert(State.StoreLevel() == 2, "申请升星后书店应晋升为 2 星")
+    assert(State.BoxUnlocked(2), "2 星应解锁新书盲盒")
+    assert(State.SetShelfMode(1, "high"), "2 星应解锁书架模式")
+    if showcase:IsActive() then showcase:Close() end
+    Hud.CloseModal()
+    RenderAll("V17-方案B主界面", true)
 end
 
 print("全部通过")

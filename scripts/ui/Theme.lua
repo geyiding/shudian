@@ -60,9 +60,44 @@ local OPT_TITLE   = { bold = true, outline = TC.woodDk, outlineW = 2, alpha = 25
 local OPT_BTN_LT  = { bold = true, outline = TC.woodDk, outlineW = 1.6, alpha = 255 }
 local OPT_BTN_DK  = { bold = true, alpha = 255 }
 local OPT_CHIP    = { bold = true, outline = TC.woodDk, outlineW = 1.4, alpha = 255 }
+local OPT_CHIP_DK = { bold = true, alpha = 255 }
 local OPT_BADGE   = { bold = true, outline = TC.woodDk, outlineW = 1.5, alpha = 255 }
 local OPT_DAY     = { bold = true, outline = TC.woodDk, outlineW = 1.2, alpha = 255 }
+local OPT_DAY_DK  = { bold = true, alpha = 255 }
 local OPT_NAV_ON  = { bold = true, outline = TC.woodDk, outlineW = 1.2, alpha = 255 }
+local OPT_NAV_DK  = { bold = true, alpha = 255 }
+
+local STAMP_RENT_INK = { 34, 84, 168 }
+local STAMP_RENT_BG  = { 240, 246, 255 }
+local STAMP_SOLD_INK = { 190, 42, 46 }
+local STAMP_SOLD_BG  = { 255, 242, 238 }
+local STAMP_HOLD_INK = { 154, 96, 32 }
+local STAMP_HOLD_BG  = { 255, 246, 224 }
+local OPT_STAMP      = { bold = true, alpha = 255 }
+
+-- 品质背光配色与发散光参数（纯高斯弥散 + 线性羽化放射光束，无任何纯色硬框，零堆分配）
+local AURA_OUTER = {
+    { 134, 142, 154 }, -- 1 盗版灰
+    { 44,  186, 78  }, -- 2 二手绿
+    { 36,  142, 250 }, -- 3 平装蓝
+    { 158, 72,  248 }, -- 4 精装紫
+    { 248, 168, 18  }, -- 5 签名金
+    { 242, 46,  78  }, -- 6 孤本红
+}
+local AURA_CORE = {
+    { 206, 212, 220 },
+    { 156, 246, 164 },
+    { 158, 218, 255 },
+    { 226, 176, 255 },
+    { 255, 240, 148 },
+    { 255, 184, 196 },
+}
+local AURA_FEATHER = { 13, 18, 21, 24, 27, 29 }
+local AURA_OUT_A   = { 92, 165, 185, 212, 232, 245 }
+local AURA_RAYS    = { 0, 6, 8, 10, 12, 14 }
+local AURA_RAY_A   = { 0, 62, 84, 108, 132, 148 }
+local AURA_RAY_K   = { 0, 0.72, 0.78, 0.84, 0.90, 0.96 }
+Theme.auraTime = 0
 local OPT_NAV_OFF = { bold = false, alpha = 220 }
 local OPT_TAB_ON  = { bold = true, alpha = 255 }
 local OPT_TAB_OFF = { bold = false, alpha = 210 }
@@ -322,58 +357,41 @@ function Theme.EmptyState(nvg, cx, cy, iconName, msg, alpha)
 end
 
 -- ---------------------------------------------------------------------------
--- 3. 顶部栏（木横梁 + 红白遮阳棚花边 + 等级徽章 + 芯片 + 天空时间盘）
+-- 3. 顶部栏（方案 B 暖阳橡木缝线横梁 + 红金月桂星级徽章 + 奶油纸芯片 + 拱窗天色盘）
 -- ---------------------------------------------------------------------------
-function Theme.HudBar(nvg, x, y, w, h, t)
-    if not Art.Nine(nvg, "hud_bar", x, y, w, h, 1) then
-        RRectGrad(nvg, x, y, w, h, 0, TC.woodHi, TC.wood, 255)
-        Pix.RectF(nvg, x, y + h - 3, w, 3, TC.woodDk)
-    end
-    -- 红白条纹遮阳棚花边（16px 间距，3 秒轻摆 ±1px）
-    local step = 16
-    local sway = sin((t or 0) * (pi * 2 / 3.0)) * 1.0
-    local fy = y + h
-    local n = floor(w / step) + 1
-    for i = 0, n - 1 do
-        local cx = x + i * step + step * 0.5
-        if cx - step * 0.5 < x + w then
-            local col = (i % 2 == 0) and TC.awningRed or TC.cream
-            local sy = fy + sway
-            nvgBeginPath(nvg)
-            nvgCircle(nvg, cx, sy, step * 0.5)
-            nvgFillColor(nvg, Pix.rgba(col, 245))
-            nvgFill(nvg)
-            if nvgStroke then
-                nvgBeginPath(nvg); nvgCircle(nvg, cx, sy, step * 0.5)
-                nvgStrokeWidth(nvg, 1); nvgStrokeColor(nvg, Pix.rgba(TC.woodDk, 140)); nvgStroke(nvg)
-            end
-        end
-    end
+function Theme.HudBar(nvg, x, y, w, h, _t)
+    if Art.Nine(nvg, "hud_bar", x, y, w, h, 1) then return end
+    RRectGrad(nvg, x, y, w, h, 0, TC.woodHi, TC.wood, 255)
+    Pix.RectF(nvg, x, y + h - 2, w, 2, TC.woodDk, 200)
 end
 
-function Theme.HudBadge(nvg, cx, cy, r, lvStr, xpFrac, pulseT)
+function Theme.HudBadge(nvg, cx, cy, r, lvStr, xpFrac, pulseT, canPromote)
     local sc = (pulseT and pulseT > 0) and (1 + 0.14 * sin(pulseT * 10)) or 1
     nvgSave(nvg)
     nvgTranslate(nvg, cx, cy)
     nvgScale(nvg, sc, sc)
-    if pulseT and pulseT > 0 then
-        Pix.Glow(nvg, 0, 0, r * 1.6, TC.amberHi, 140)
+    if canPromote or (pulseT and pulseT > 0) then
+        Pix.Glow(nvg, 0, 0, r * 1.55, TC.amberHi, canPromote and 155 or 135)
     end
-    if not Art.Draw(nvg, "hud_badge", -r, -r, r * 2, r * 2) then
+    local br = r + 3
+    if not Art.Draw(nvg, "hud_badge", -br, -br, br * 2, br * 2) then
         nvgBeginPath(nvg); nvgCircle(nvg, 0, 1.5, r); nvgFillColor(nvg, Pix.rgba(TC.woodDk, 220)); nvgFill(nvg)
-        nvgBeginPath(nvg); nvgCircle(nvg, 0, 0, r - 1); nvgFillColor(nvg, Pix.rgba(TC.wood, 255)); nvgFill(nvg)
-        nvgBeginPath(nvg); nvgCircle(nvg, 0, 0, r - 4); nvgFillColor(nvg, Pix.rgba(TC.amber, 255)); nvgFill(nvg)
+        nvgBeginPath(nvg); nvgCircle(nvg, 0, 0, r - 1); nvgFillColor(nvg, Pix.rgba(TC.amber, 255)); nvgFill(nvg)
+        nvgBeginPath(nvg); nvgCircle(nvg, 0, 0, r - 3.5); nvgFillColor(nvg, Pix.rgba(TC.wine, 255)); nvgFill(nvg)
     end
-    -- 外圈经验弧
+    -- 外圈星级达标进度弧
     if nvgArc and nvgStroke then
         nvgBeginPath(nvg)
-        nvgArc(nvg, 0, 0, r - 1.5, -pi * 0.5, -pi * 0.5 + pi * 2 * max(0.02, min(1, xpFrac or 0)), NVG_CW)
-        nvgStrokeWidth(nvg, 2.5)
-        nvgStrokeColor(nvg, Pix.rgba(TC.goldRim, 245))
+        nvgArc(nvg, 0, 0, r - 2.5, -pi * 0.5, -pi * 0.5 + pi * 2 * max(0.03, min(1, xpFrac or 0)), NVG_CW)
+        nvgStrokeWidth(nvg, 2.2)
+        nvgStrokeColor(nvg, Pix.rgba(canPromote and TC.amberHi or TC.goldRim, 235))
         nvgStroke(nvg)
     end
-    Pix.UiText(nvg, 0, -9, lvStr, 15, TC.textLt, "center", OPT_BADGE)
+    Pix.UiText(nvg, 0, -7, lvStr, 12.5, TC.cream, "center", OPT_BADGE)
     nvgRestore(nvg)
+    if canPromote then
+        Theme.BadgeRed(nvg, cx + r - 2, cy - r + 4, nil)
+    end
 end
 
 function Theme.HudChip(nvg, x, y, w, h, iconName, text, showPlus, scale, valCol)
@@ -384,53 +402,48 @@ function Theme.HudChip(nvg, x, y, w, h, iconName, text, showPlus, scale, valCol)
     nvgScale(nvg, scale, scale)
     nvgTranslate(nvg, -cx, -cy)
     if not Art.Nine(nvg, "hud_chip", x, y, w, h, 1) then
-        RRectFill(nvg, x, y, w, h, h * 0.5, TC.woodDk, 215)
-        RRectStroke(nvg, x, y, w, h, h * 0.5, TC.creamEdge, 1.2, 160)
+        RRectFill(nvg, x, y + 1.5, w, h, h * 0.5, TC.woodDk, 90)
+        RRectFill(nvg, x, y, w, h, h * 0.5, TC.cream, 248)
+        RRectFill(nvg, x + 2, y + 2, w - 4, h - 4, h * 0.5 - 2, TC.creamDk, 60)
     end
-    -- 左沿外侧半探出图标（28px）
-    Theme.Icon(nvg, iconName, x + 4, y + h * 0.5, 24)
+    Theme.Icon(nvg, iconName, x + 7, y + h * 0.5, 22)
     local rightPad = showPlus and 18 or 6
-    Pix.UiText(nvg, x + (w - rightPad + 16) * 0.5, y + h * 0.5 - 8, text, 14, valCol or TC.textLt, "center", OPT_CHIP)
+    Pix.UiText(nvg, x + (w - rightPad + 16) * 0.5, y + h * 0.5 - 7.5, text, 13.5, valCol or TC.textDk, "center", OPT_CHIP_DK)
     if showPlus then
         local px = x + w - 10
         local py = y + h * 0.5
-        nvgBeginPath(nvg); nvgCircle(nvg, px, py, 7.5); nvgFillColor(nvg, Pix.rgba(TC.green, 255)); nvgFill(nvg)
-        RRectFill(nvg, px - 4, py - 1, 8, 2, 1, TC.white, 255)
-        RRectFill(nvg, px - 1, py - 4, 2, 8, 1, TC.white, 255)
+        nvgBeginPath(nvg); nvgCircle(nvg, px, py, 7.2); nvgFillColor(nvg, Pix.rgba(TC.green, 255)); nvgFill(nvg)
+        RRectFill(nvg, px - 3.6, py - 1, 7.2, 2, 1, TC.white, 255)
+        RRectFill(nvg, px - 1, py - 3.6, 2, 7.2, 1, TC.white, 255)
     end
     nvgRestore(nvg)
 end
 
 function Theme.SkyDial(nvg, cx, cy, r, dayFrac, dayStr)
     dayFrac = max(0, min(1, dayFrac or 0))
-    -- 半圆天空背景（白天蓝 -> 傍晚橙 -> 夜晚深蓝）
+    -- 方案 B 暖阳拱窗天色盘（温润木框拱门 + 蓝天晴日弧窗 + 浅奶油天数铭牌）
     local skyCol = (dayFrac < 0.72) and TC.skyDay or ((dayFrac < 0.88) and TC.skyEve or TC.skyNight)
-    RRectFill(nvg, cx - r, cy - r, r * 2, r * 1.15, r, TC.woodDk, 220)
-    if nvgArc then
-        nvgBeginPath(nvg)
-        nvgMoveTo(nvg, cx, cy + 1)
-        nvgArc(nvg, cx, cy + 1, r - 2, pi, pi * 2, NVG_CW)
-        nvgClosePath(nvg)
-        nvgFillColor(nvg, Pix.rgba(skyCol, 245))
-        nvgFill(nvg)
-    end
+    RRectFill(nvg, cx - r - 1, cy - r - 1, r * 2 + 2, r + 4, r, TC.wood, 245)
+    RRectFill(nvg, cx - r + 1.5, cy - r + 1.5, (r - 1.5) * 2, r + 1, r - 1.5, skyCol, 245)
     -- 太阳 / 月亮沿弧线移动
     local ang = pi + dayFrac * pi
-    local sx = cx + cos(ang) * (r * 0.58)
-    local sy = cy + sin(ang) * (r * 0.58)
-    if dayFrac >= 0.88 or not Art.Icon2(nvg, "ic_sun", sx, sy, 12) then
+    local sx = cx + cos(ang) * (r * 0.56)
+    local sy = cy + sin(ang) * (r * 0.56)
+    if dayFrac >= 0.88 or not Art.Icon2(nvg, "ic_sun", sx, sy, 11) then
         local orbCol = (dayFrac < 0.88) and TC.amberHi or TC.cream
-        nvgBeginPath(nvg); nvgCircle(nvg, sx, sy, 3.5); nvgFillColor(nvg, Pix.rgba(orbCol, 255)); nvgFill(nvg)
+        nvgBeginPath(nvg); nvgCircle(nvg, sx, sy, 3.2); nvgFillColor(nvg, Pix.rgba(orbCol, 255)); nvgFill(nvg)
     end
-    RRectFill(nvg, cx - r - 1, cy, r * 2 + 2, 3, 1.5, TC.woodDk, 240)
-    Pix.UiText(nvg, cx, cy + 3, dayStr, 11, TC.textLt, "center", OPT_DAY)
+    -- 拱窗底座奶油纸条（柔和木底边，零黑线）
+    RRectFill(nvg, cx - r - 4, cy - 0.5, r * 2 + 8, 15, 7, TC.wood, 235)
+    RRectFill(nvg, cx - r - 3, cy + 0.5, r * 2 + 6, 13, 6, TC.cream, 250)
+    Pix.UiText(nvg, cx, cy + 1, dayStr, 10.5, TC.textDk, "center", OPT_DAY_DK)
 end
 
 -- ---------------------------------------------------------------------------
--- 4. 底部 5 槽导航栏 + 中间凸出 16px 开盲盒大按钮
+-- 4. 底部 5 槽导航栏（方案 B 蜂蜜橡木底座 + 紧凑图标文案锁合 + 金桂开盲盒主钮）
 -- ---------------------------------------------------------------------------
 function Theme.NavBar(nvg, x, y, w, h)
-    if Art.Nine(nvg, "nav_bar", x, y, w, h, 1) then return end
+    if Art.Nine(nvg, "nav_bar", x, y - 4, w, h + 4, 1) then return end
     RRectGrad(nvg, x, y, w, h, 0, TC.woodHi, TC.woodDk, 255)
     Pix.RectF(nvg, x, y, w, 3, TC.amber, 140)
 end
@@ -438,43 +451,219 @@ end
 function Theme.NavTab(nvg, x, y, w, h, iconName, label, active, badgeCount, lift)
     lift = lift or 0
     if active then
-        if not Art.Nine(nvg, "nav_tab_on", x + 2, y + 4, w - 4, h - 8, 1) then
-            RRectFill(nvg, x + 2, y + 4, w - 4, h - 8, 12, TC.woodDk, 180)
-            RRectStroke(nvg, x + 2, y + 4, w - 4, h - 8, 12, TC.amber, 1.5, 190)
+        if not Art.Nine(nvg, "nav_tab_on", x + 3, y + 3, w - 6, h - 6, 1) then
+            RRectFill(nvg, x + 3, y + 3, w - 6, h - 6, 12, TC.amberHi, 220)
         end
     end
     local cx = x + w * 0.5
-    local isz = active and 30 or 26
-    local iy = y + 22 - lift * 4
-    Theme.Icon(nvg, iconName, cx, iy, isz, active and 1 or 0.85)
-    local txtCol = active and TC.amber or TC.textLt
-    Pix.UiText(nvg, cx, y + 44, label, 11, txtCol, "center", active and OPT_NAV_ON or OPT_NAV_OFF)
+    local isz = active and 27 or 24
+    local iy = y + 21 - lift * 3
+    Theme.Icon(nvg, iconName, cx, iy, isz, active and 1 or 0.94)
+    local txtCol = active and TC.woodDk or TC.cream
+    Pix.UiText(nvg, cx, y + 36, label, 11, txtCol, "center", active and OPT_NAV_DK or OPT_NAV_ON)
     if badgeCount then
-        Theme.BadgeRed(nvg, cx + 14, iy - 10, (type(badgeCount) == "number") and badgeCount or nil)
+        Theme.BadgeRed(nvg, cx + 13, iy - 9, (type(badgeCount) == "number") and badgeCount or nil)
     end
 end
 
 function Theme.NavCenter(nvg, cx, cy, r, priceTxt, canAfford, bouncePhase)
     local by = (canAfford and bouncePhase and bouncePhase > 0) and (-sin(bouncePhase * pi) * 4) or 0
     if canAfford then
-        local breathe = 110 + floor(75 * (0.5 + 0.5 * sin((bouncePhase or 0) * 3)))
-        Pix.Glow(nvg, cx, cy + by, r * 1.45, TC.amber, breathe)
+        local breathe = 105 + floor(70 * (0.5 + 0.5 * sin((bouncePhase or 0) * 3)))
+        Pix.Glow(nvg, cx, cy + by, r * 1.4, TC.amber, breathe)
     end
-    if not Art.Draw(nvg, "nav_center", cx - r, cy - r + by, r * 2, r * 2) then
+    local mr = r + 2
+    if not Art.Draw(nvg, "nav_center", cx - mr, cy - mr + by, mr * 2, mr * 2) then
         nvgBeginPath(nvg); nvgCircle(nvg, cx, cy + 3 + by, r); nvgFillColor(nvg, Pix.rgba(TC.amberDk, 255)); nvgFill(nvg)
         nvgBeginPath(nvg); nvgCircle(nvg, cx, cy + by, r - 1); nvgFillColor(nvg, Pix.rgba(TC.amber, 255)); nvgFill(nvg)
-        if nvgStroke then
-            nvgBeginPath(nvg); nvgCircle(nvg, cx, cy + by, r - 1)
-            nvgStrokeWidth(nvg, 2.5); nvgStrokeColor(nvg, Pix.rgba(TC.cream, 235)); nvgStroke(nvg)
+    end
+    Theme.Icon(nvg, "ic_box", cx, cy + by - 2, 31)
+    if priceTxt and priceTxt ~= "" then
+        local pw = Pix.TextWidth(priceTxt, 10.5, true, true) + 12
+        RRectFill(nvg, cx - pw * 0.5, cy + r - 12, pw, 15, 7.5, TC.wine, 245)
+        Pix.UiText(nvg, cx, cy + r - 11, priceTxt, 10.5, TC.textLt, "center", OPT_PRICE)
+    end
+end
+
+-- 高斯弥散盒形光晕（先用真高斯盒渐变，缺省退化为双层径向光晕）
+local function BoxGlow(nvg, gx, gy, gw, gh, r, f, col, alpha)
+    if gw <= 0 or gh <= 0 or alpha <= 0 then return end
+    local boxFn = nvgBoxGradientGaussian or nvgBoxGradient
+    if boxFn and nvgFillPaint then
+        local pad = f * 1.4
+        local paint = boxFn(nvg, gx, gy, gw, gh, r, f, Pix.rgba(col, alpha), Pix.rgba(col, 0))
+        nvgBeginPath(nvg)
+        nvgRect(nvg, gx - pad, gy - pad, gw + pad * 2, gh + pad * 2)
+        nvgFillPaint(nvg, paint)
+        nvgFill(nvg)
+    else
+        Pix.Glow(nvg, gx + gw * 0.5, gy + gh * 0.5, max(gw, gh) * 0.72 + f, col, floor(alpha * 0.65 + 0.5))
+    end
+end
+
+-- 单道羽化放射光束（外宽柔鞘 + 内亮束芯，末端自然消散至 alpha = 0）
+local function DrawSoftRay(nvg, cx, cy, ang, len, halfAng, col, alpha)
+    if len <= 1 or alpha <= 0 then return end
+    local cs, sn = cos(ang), sin(ang)
+    local tx, ty = cx + cs * len, cy + sn * len
+    if nvgLinearGradient and nvgFillPaint then
+        local aSheath = floor(alpha * 0.44 + 0.5)
+        if aSheath > 0 then
+            local ha1 = halfAng * 1.9
+            local paint1 = nvgLinearGradient(nvg, cx, cy, tx, ty, Pix.rgba(col, aSheath), Pix.rgba(col, 0))
+            nvgBeginPath(nvg)
+            nvgMoveTo(nvg, cx, cy)
+            nvgLineTo(nvg, cx + cos(ang - ha1) * len, cy + sin(ang - ha1) * len)
+            nvgLineTo(nvg, cx + cos(ang + ha1) * len, cy + sin(ang + ha1) * len)
+            nvgClosePath(nvg)
+            nvgFillPaint(nvg, paint1)
+            nvgFill(nvg)
+        end
+        local ha2 = halfAng * 0.75
+        local paint2 = nvgLinearGradient(nvg, cx, cy, tx, ty, Pix.rgba(col, alpha), Pix.rgba(col, 0))
+        nvgBeginPath(nvg)
+        nvgMoveTo(nvg, cx, cy)
+        nvgLineTo(nvg, cx + cos(ang - ha2) * len, cy + sin(ang - ha2) * len)
+        nvgLineTo(nvg, cx + cos(ang + ha2) * len, cy + sin(ang + ha2) * len)
+        nvgClosePath(nvg)
+        nvgFillPaint(nvg, paint2)
+        nvgFill(nvg)
+    end
+end
+
+-- 柔光光斑（中心最亮、向外平滑渐隐，替代硬边三角形星）
+local function DrawSoftMote(nvg, cx, cy, r, col, alpha)
+    if r <= 0.5 or alpha <= 0 then return end
+    Pix.Glow(nvg, cx, cy, r, col, alpha)
+    if nvgLinearGradient and nvgFillPaint then
+        local sl = r * 1.35
+        local sw = max(0.8, r * 0.14)
+        local p = nvgLinearGradient(nvg, cx - sl, cy, cx + sl, cy, Pix.rgba(col, 0), Pix.rgba(col, alpha))
+        nvgBeginPath(nvg)
+        nvgMoveTo(nvg, cx - sl, cy)
+        nvgLineTo(nvg, cx, cy - sw)
+        nvgLineTo(nvg, cx + sl, cy)
+        nvgLineTo(nvg, cx, cy + sw)
+        nvgClosePath(nvg)
+        nvgFillPaint(nvg, p)
+        nvgFill(nvg)
+    end
+end
+
+-- 书本背面纯发散品质背光（高斯羽化弥散 + 放射光束 + 内缘溢光，彻底无边框感，零堆分配）
+function Theme.BookAura(nvg, bx, by, bw, bh, qId, selected, locked)
+    local q = min(6, max(1, floor(qId or 1)))
+    local outer = AURA_OUTER[q] or AURA_OUTER[1]
+    local core  = AURA_CORE[q]  or AURA_CORE[1]
+    local rbCol = (q == 6 and not locked) and Pix.Rainbow(Theme.auraTime * 0.35) or nil
+    local glowCol = rbCol or outer
+
+    local pulse = (q >= 4 and not locked) and (0.90 + 0.10 * sin(Theme.auraTime * 2.8)) or 1.0
+    local selMul = selected and 1.22 or 1.0
+    local cx, cy = bx + bw * 0.5, by + bh * 0.5
+    local maxDim = max(bw, bh)
+
+    if locked then
+        -- 未解锁图鉴：柔和弥散薄雾，无放射线、无硬边框
+        local lf = max(10, floor(AURA_FEATHER[q] * 0.78 + 0.5))
+        local la = min(145, floor(AURA_OUT_A[q] * 0.45 * selMul + 0.5))
+        BoxGlow(nvg, bx + 2, by + 2, max(4, bw - 4), max(4, bh - 4), 6, lf, outer, la)
+        Pix.Glow(nvg, cx, cy, maxDim * 0.74, outer, floor(la * 0.58 + 0.5))
+        if selected then
+            BoxGlow(nvg, bx + 1, by + 1, max(4, bw - 2), max(4, bh - 2), 6, 13, TC.amberHi, 155)
+        end
+        return
+    end
+
+    -- 1. 广域高斯柔光晕（顺着书本四边自然衰减至 0，毫无锯齿或涂色边）
+    local feather = AURA_FEATHER[q] * (selected and 1.18 or 1.0)
+    local aOuter = min(250, floor(AURA_OUT_A[q] * pulse * selMul + 0.5))
+    BoxGlow(nvg, bx + 2, by + 2, max(4, bw - 4), max(4, bh - 4), 6, feather, glowCol, aOuter)
+
+    -- 2. 中央圆形扩散光晕（消除矩形感，形成柔和环境光瀑）
+    local rad = maxDim * ((q >= 5) and 0.92 or ((q >= 3) and 0.84 or 0.76))
+    local aRad = min(210, floor((58 + q * 16) * pulse * selMul + 0.5))
+    Pix.Glow(nvg, cx, cy, rad, glowCol, aRad)
+
+    -- 3. 发散放射光束（2 级及以上从书后向外射出渐隐光线）
+    local nRays = AURA_RAYS[q] or 0
+    if nRays > 0 then
+        local rayLenBase = maxDim * (AURA_RAY_K[q] or 0.78) * (selected and 1.10 or 1.0)
+        local aRay = min(215, floor((AURA_RAY_A[q] or 64) * pulse * selMul + 0.5))
+        local baseAng = Theme.auraTime * ((q >= 5) and 0.24 or 0.14)
+        local step = (pi * 2) / nRays
+        local halfAng = 0.08 + q * 0.010
+        for r = 1, nRays do
+            local ang = baseAng + (r - 1) * step
+            local len = rayLenBase * ((r % 2 == 1) and 1.0 or 0.80)
+            local rCol = (q == 6 and (r % 2 == 0)) and Pix.Rainbow(Theme.auraTime * 0.35 + r * 0.08) or outer
+            DrawSoftRay(nvg, cx, cy, ang, len, halfAng, rCol, aRay)
         end
     end
-    Theme.Icon(nvg, "ic_box", cx, cy + by - 2, 34)
-    if priceTxt and priceTxt ~= "" then
-        local pw = Pix.TextWidth(priceTxt, 11, true, true) + 12
-        RRectFill(nvg, cx - pw * 0.5, cy + r - 10, pw, 16, 8, TC.wine, 245)
-        RRectStroke(nvg, cx - pw * 0.5, cy + r - 10, pw, 16, 8, TC.cream, 1, 220)
-        Pix.UiText(nvg, cx, cy + r - 9, priceTxt, 11, TC.textLt, "center", OPT_PRICE)
+
+    -- 4. 近边高亮溢光（Additive 高斯内缘光，3 级起营造"从书背透出的炽亮边缘"）
+    if q >= 3 then
+        local aCore = min(230, floor((96 + q * 22) * pulse * selMul + 0.5))
+        Pix.BeginAdditive(nvg)
+        BoxGlow(nvg, bx + 1, by + 1, max(4, bw - 2), max(4, bh - 2), 4, 9, core, aCore)
+        Pix.EndAdditive(nvg)
     end
+
+    -- 5. 选中态暖金溢光（无描边线条，仅加一层高亮暖金弥散光）
+    if selected then
+        Pix.BeginAdditive(nvg)
+        BoxGlow(nvg, bx + 1, by + 1, max(4, bw - 2), max(4, bh - 2), 5, 13, TC.amberHi, 175)
+        Pix.EndAdditive(nvg)
+    end
+
+    -- 6. 签名(5) / 孤本(6) 轻柔光斑点缀（柔化边角光尘）
+    if q >= 5 then
+        local spA = min(240, floor((165 + 65 * sin(Theme.auraTime * 4.0)) + 0.5))
+        local sr = max(4.5, min(bw, bh) * 0.11)
+        DrawSoftMote(nvg, bx + bw + 1, by + 5, sr, core, spA)
+        DrawSoftMote(nvg, bx - 1, by + bh - 6, sr * 0.85, glowCol, floor(spA * 0.85))
+        if q == 6 then
+            DrawSoftMote(nvg, bx + 5, by - 1, sr * 0.80, TC.goldRim, spA)
+        end
+    end
+end
+
+-- 程序化图书管理员油墨印章（已借走 / 已买走 / 结账中 · 印框与文字同矩阵等角旋转）
+function Theme.BookStamp(nvg, cx, cy, w, h, kind, alpha)
+    alpha = alpha or 1
+    local ink, bg, label, ang
+    if kind == "rented" then
+        ink, bg, label, ang = STAMP_RENT_INK, STAMP_RENT_BG, "已借走", -0.14
+    elseif kind == "sold" then
+        ink, bg, label, ang = STAMP_SOLD_INK, STAMP_SOLD_BG, "已买走", 0.11
+    else
+        ink, bg, label, ang = STAMP_HOLD_INK, STAMP_HOLD_BG, "结账中", -0.05
+    end
+
+    local sw = min(70, max(44, floor(w * 0.86)))
+    local sh = min(24, max(18, floor(h * 0.27)))
+    local fs = (sh >= 21) and 11.5 or 10.5
+    local aBg = floor(232 * alpha + 0.5)
+    local aInk = floor(245 * alpha + 0.5)
+    OPT_STAMP.alpha = aInk
+
+    nvgSave(nvg)
+    nvgTranslate(nvg, cx, cy)
+    if nvgRotate then nvgRotate(nvg, ang) end
+
+    -- 印泥衬底（微透半哑光纸印效果，确保任何封面底色上文字清晰）
+    RRectFill(nvg, -sw * 0.5, -sh * 0.5, sw, sh, 4, bg, aBg)
+    -- 外粗印框 + 内细双框（传统馆藏章造型）
+    RRectStroke(nvg, -sw * 0.5, -sh * 0.5, sw, sh, 4, ink, 2.0, aInk)
+    RRectStroke(nvg, -sw * 0.5 + 2.5, -sh * 0.5 + 2.5, sw - 5, sh - 5, 2.5, ink, 0.9, floor(180 * alpha))
+    -- 两侧对称小星点装饰
+    local dx = sw * 0.5 - 6
+    Pix.RectF(nvg, -dx, -1, 2, 2, ink, aInk)
+    Pix.RectF(nvg, dx - 2, -1, 2, 2, ink, aInk)
+    Pix.UiText(nvg, 0, -fs * 0.56, label, fs, ink, "center", OPT_STAMP)
+
+    nvgRestore(nvg)
+    OPT_STAMP.alpha = 255
 end
 
 return Theme

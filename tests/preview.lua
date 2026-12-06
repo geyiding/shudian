@@ -190,9 +190,9 @@ World.phase = "open"
 for id = 1, 6 do State.data.collection[State.MakeKey(id, 4)] = true end
 State.InvAdd("9:4", 1)
 Hud.OpenBooks()
-ClickModal("tab", 2)
-Shot("16_compendium")
 ClickModal("tab", 3)
+Shot("16_compendium")
+ClickModal("tab", 4)
 Shot("17_orders")
 Hud.CloseModal()
 Hud.OpenUpgrade()
@@ -324,8 +324,8 @@ Hud._ClickDockKind("item", 1)
 Step(0.1)
 Shot("41_v8_build_dock_guide")
 Hud._ClickBuildKind("confirm", 1)
-assert(State.PlaceNewFurniture("shelf", 2, 15, 0))
-assert(State.PlaceNewFurniture("read_table", 6, 16, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 15, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
 Hud.ExitBuildMode(false)
 
 State.data.coins = 2500
@@ -334,10 +334,10 @@ State.BuyUpgrade("shelfCap")
 State.BuyUpgrade("shelfCap")
 for t = 1, 12 do State.InvAdd(State.MakeKey(t, (t % 4) + 2), 1) end
 State.FillShelf(1, 12, true)
-State.PlaceNewFurniture("book_table", 6, 19, 0)
-State.PlaceNewFurniture("sofa", 2, 17, 0)
+State.PlaceNewFurniture("book_table", 10, 19, 0)
+State.PlaceNewFurniture("sofa", 5, 17, 0)
 local cCust = {
-    uid = 8801, active = true, x = 3.5, y = 19.2, c = 3, r = 19, dir = "up",
+    uid = 8801, active = true, x = 6.5, y = 19.2, c = 6, r = 19, dir = "up",
     moving = false, anim = 0, state = "queue", intent = "borrow",
     book = "3:4", rentDays = 3, fromCabinet = false, bubble = "rent", bubbleT = 0.2,
     patience = 24, patienceMax = 30,
@@ -363,33 +363,233 @@ Hud.OpenBooks()
 Step(0.25)
 Shot("44_v9_books_inv")
 
-ClickModal("tab", 2)
+ClickModal("tab", 3)
 Step(0.15)
 Shot("45_v9_books_comp")
 
 ClickModal("tab", 1)
 ClickModal("cell", 1)
 ClickModal("read")
-Step(0.25)
+Step(0.40)
 Shot("46_v9_reader_cover")
 
 ClickModal("start")
-Step(0.25)
+Step(0.40)
 Shot("47_v9_reader_p1")
 
 ClickModal("next")
-Step(0.25)
+Step(0.40)
 Shot("48_v9_reader_p2")
 
 Hud.CloseModal()
 Hud.CloseModal()
-assert(State.PlaceNewFurniture("counter", 2, 20, 0))
-assert(State.PlaceNewFurniture("shelf", 2, 14, 0))
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
 State.FillShelf(1, 4, true)
 Hud.OpenShelf(1)
 ClickModal("slot", 1)
 Step(0.2)
 Shot("49_v9_shelf_read")
+Hud.CloseModal()
+
+-- 50~55 V10 验收：无边框3D封面开盒 / 全屏图书管理员馆藏全览 / 借售记录 / 名著图鉴 / 真实翻页中动画 / 无边框书架
+State.Load(nil)
+State.data.coins = 3000
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+State.InvAdd("6:3", 2)
+State.InvAdd("9:3", 1)
+State.InvAdd("14:4", 1)
+State.InvAdd("19:4", 1)
+State.FillShelf(1, 4, true)
+State.RentBook("6:3", 2, "学生·林同学")
+State.SellBook("14:4", 0, false, "书虫·老王")
+
+Hud.OpenBooks()
+Step(0.2)
+Shot("50_v10_library_all")
+
+ClickModal("tab", 2)
+Step(0.1)
+Shot("51_v10_library_logs")
+
+ClickModal("tab", 3)
+Step(0.1)
+Shot("52_v10_library_comp")
+Hud.CloseModal()
+
+assert(Hud.OpenReader("2:3"))
+ClickModal("start")
+Step(0.40)
+ClickModal("next")
+Step(0.15)
+Shot("53_v10_reader_flip")
+Hud.CloseModal()
+
+Hud.OpenShelf(1)
+ClickModal("slot", 2)
+Step(0.2)
+Shot("54_v10_shelf_borderless")
+Hud.CloseModal()
+
+boxfx:Play(2, { { key = "9:3", isNew = true }, { key = "19:4", isNew = true }, { key = "2:3", isNew = true } })
+WaitBoxDone(boxfx)
+Step(0.35)
+Shot("55_v10_box_3d", boxfx)
+boxfx:Close()
+
+-- 56~58 V11 验收：书架已借走/已买走印章（选中显示归还日） / 书库全览双印章 / 隔夜已买走清除与已借走保留
+State.Load(nil)
+State.data.coins = 3000
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+State.FillShelf(1, 4, true)
+local sk1 = State.TakeForCustomer(1, 1, false)
+local sk2 = State.TakeForCustomer(1, 2, false)
+State.RentBook(sk1, 2, "学生·林同学", 1, 1)
+State.SellBook(sk2, 0, false, "书虫·老王", 1, 2)
+
+Hud.OpenShelf(1)
+ClickModal("slot", 1)
+Step(0.2)
+Shot("56_v11_shelf_stamps")
+Hud.CloseModal()
+
+Hud.OpenBooks()
+ClickModal("cell", 6)
+Step(0.15)
+Shot("57_v11_library_stamps")
+Hud.CloseModal()
+
+State.StartNextDay()
+Hud.OpenBooks()
+Step(0.15)
+Shot("58_v11_after_overnight")
+Hud.CloseModal()
+
+-- 59 V12 验收：直正微立体封面 + 1~6 档品质背面发光 + 印章同角校准对比
+State.Load(nil)
+State.data.coins = 5000
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+State.BuyUpgrade("shelfCap")
+State.BuyUpgrade("shelfCap")
+State.InvAdd("1:1", 1)
+State.InvAdd("2:2", 1)
+State.InvAdd("3:3", 1)
+State.InvAdd("4:4", 1)
+State.InvAdd("5:5", 1)
+State.InvAdd("6:6", 1)
+State.InvAdd("10:3", 1)
+State.InvAdd("14:5", 1)
+State.FillShelf(1, 8, true)
+local rk = State.TakeForCustomer(1, 1, false)
+local sk = State.TakeForCustomer(1, 2, false)
+State.RentBook(rk, 2, "学生·林同学", 1, 1)
+State.SellBook(sk, 0, false, "书虫·老王", 1, 2)
+Hud.OpenShelf(1)
+ClickModal("slot", 5)
+Step(0.25)
+Shot("59_v12_aura_6tiers")
+Hud.CloseModal()
+
+-- 60~61 V14 验收：专注大图书架 C 位展示 / 独立分页分类库存补货弹窗（24种书=3页）
+State.Load(nil)
+State.data.coins = 5000
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+State.BuyUpgrade("shelfCap")
+State.BuyUpgrade("shelfCap")
+for t = 1, 24 do
+    State.InvAdd(State.MakeKey(t, (t % 6) + 1), (t % 3) + 1)
+end
+State.FillShelf(1, 6, true)
+local rk14 = State.TakeForCustomer(1, 1, false)
+State.RentBook(rk14, 2, "学生·林同学", 1, 1)
+
+Hud.OpenShelf(1)
+ClickModal("slot", 2)
+Step(0.25)
+Shot("60_v14_shelf_hero")
+
+ClickModal("stock")
+ClickModal("inv", 2)
+Step(0.20)
+Shot("61_v14_restock_paged")
+Hud.CloseModal()
+
+-- 62 V15 验收：新增全本万字精讲 + 专属立体封面（第6部《西游记》实机翻阅）
+Hud.OpenReader("6:5")
+ClickModal("start")
+Step(0.20)
+Shot("62_v15_reader_sample")
+Hud.CloseModal()
+
+-- 63~67 V16 验收：4 阶完整围合店铺（保留原布局）+ 纯手动开业 + 隐藏几何边框
+State.Load(nil)
+State.data.coins = 15000
+State.data.openedOnce = true
+State.data.tutorialStep = 3
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+State.InvAdd("1:5", 2)
+State.InvAdd("6:4", 2)
+State.FillShelf(1, 4, true)
+World.Reset()
+World.phase = "open"
+Step(0.30)
+Shot("63_v16_stage1_room")
+
+assert(State.UnlockZone("reading"))
+Step(0.30)
+Shot("64_v16_stage2_room")
+
+assert(State.UnlockZone("gallery"))
+Step(0.30)
+Shot("65_v16_stage3_room")
+
+assert(State.UnlockZone("corridor"))
+Step(0.30)
+Shot("66_v16_stage4_room")
+
+World.phase = "night"
+World.nightT = 2.0
+Step(0.25)
+Shot("67_v16_night_manual_open")
+
+-- 68~69 V17 验收：方案 B 暖阳绘本 HUD/底栏 + 1~5 星主动升星评定界面
+World.phase = "open"
+State.Load(nil)
+State.data.coins = 260
+State.data.rep = 20
+State.data.openedOnce = true
+State.data.tutorialStep = 3
+World.Reset()
+assert(State.PlaceNewFurniture("counter", 5, 20, 0))
+assert(State.PlaceNewFurniture("shelf", 5, 14, 0))
+assert(State.PlaceNewFurniture("read_table", 10, 16, 0))
+State.FillShelf(1, 4, true)
+World.Reset()
+World.phase = "open"
+State.data.dayTime = Config.DAY_LENGTH * 0.25
+Step(0.30)
+Shot("68_v17_schemeB_hud")
+
+-- 满足 2 星全部 3 项指标，预览星级评定可申请升星弹窗
+for tid = 1, 12 do State.data.collection[State.MakeKey(tid, 3)] = true end
+assert(State.PlaceNewFurniture("globe_stand", 7, 14, 0))
+assert(State.PlaceNewFurniture("floor_lamp", 12, 16, 0))
+State.data.rep = 26
+State.data.coins = 520
+Hud.OpenLevel()
+Step(0.30)
+Shot("69_v17_star_rating_modal")
 Hud.CloseModal()
 
 local f = assert(io.open(OUT .. "list.txt", "w"))

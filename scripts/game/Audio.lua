@@ -10,6 +10,7 @@ local BGM_PATH = "audio/bgm_bookstore.mp3"
 local SFX_PATHS = {
     coin = "audio/sfx/sfx_coin.mp3",
     page = "audio/sfx/sfx_page.mp3",
+    page_turn = "audio/sfx/sfx_page_turn.mp3",
     doorbell = "audio/sfx/sfx_doorbell.mp3",
     juicer = "audio/sfx/sfx_juicer.mp3",
     ding = "audio/sfx/sfx_ding.mp3",

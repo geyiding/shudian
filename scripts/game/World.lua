@@ -56,7 +56,7 @@ World.HINTS = {
     order   = "有可交付的熟客委托",
     empty   = "书卖光了 去开盲盒补货",
     closing = "打烊送客 · 打烊后可调整装修",
-    night   = "夜晚打烊 · 可点「装修」调整或「次日开业」",
+    night   = "打烊中 · 可装修或点「开门营业」",
 }
 
 local BUY_INTENT_SAYS    = { "想买本好书", "逛逛买本书", "挑本心仪的书" }
@@ -77,7 +77,7 @@ for _, dk in ipairs(Config.DRINKS) do
     DRINK_BREW_SAYS[dk.id]  = "现榨" .. dk.name .. "中"
 end
 
-local PATROL_FALLBACK = { { 4, 4 }, { 4, 8 }, { 5, 6 }, { 2, 8 } }
+local PATROL_FALLBACK = { { 6, 19 }, { 11, 19 }, { 8, 17 }, { 6, 15 } }
 
 -- ---------------------------------------------------------------- 工具
 local function RandRange(t)
@@ -648,11 +648,6 @@ end
 -- ---------------------------------------------------------------- 交互（点书架开货架 / 点收银台吧台亲自服务 / 点地面不乱跑）
 function World.Tap(c, r)
     if World.paused then return end
-    local z = Map.ZoneOfTile and Map.ZoneOfTile(c, r)
-    if z and z ~= "wall" and z ~= "frontwall" and z ~= "street" and not State.ZoneUnlocked(z) then
-        if World.cb.onUnlockZone then World.cb.onUnlockZone(z) end
-        return
-    end
     local kind, ref = Map.Kind(c, r)
     if not kind then return end
     World.tapMark.c, World.tapMark.r, World.tapMark.t = c, r, 0
@@ -677,11 +672,7 @@ function World.Tap(c, r)
     elseif kind == "cabinet" then
         if State.CabinetsUnlocked() then
             Toast("典藏展柜：收藏家高价收购稀缺书")
-        else
-            if World.cb.onUnlockZone then World.cb.onUnlockZone("gallery") end
         end
-    elseif kind == "zoneLock" and World.cb.onUnlockZone then
-        World.cb.onUnlockZone(ref)
     end
 end
 
@@ -706,9 +697,9 @@ end
 local function SpawnInterval()
     local rep = State.data.rep
     local base = Config.SPAWN_BASE * (1 - rep / 100 * Config.SPAWN_REP_CUT)
-    local lv9 = (State.StoreLevel() >= 9) and Config.LV9_SPAWN_BONUS or 0
+    local lv5 = (State.StoreLevel() >= 5) and Config.LV9_SPAWN_BONUS or 0
     local furnBoost = math.min(1.2, math.max(0, State.FurnitureUsed() - 3) * (Config.FURN_SPAWN_STEP or 0.05))
-    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign") + lv9) * (1 + State.Bonuses().spawn) * (1 + furnBoost)
+    local mult = (1 + Config.SIGN_FACTOR * State.Level("sign") + lv5) * (1 + State.Bonuses().spawn) * (1 + furnBoost)
     return base / mult
 end
 
@@ -872,6 +863,7 @@ local function Spawn()
     nextUid = nextUid + 1
     cust.uid = nextUid
     cust.type = PickType()
+    cust.name = Config.CUSTOMER_NAMES and Pick(Config.CUSTOMER_NAMES) or nil
     cust.pal = {
         h = Pick(Config.HAIR_COLORS), s = Pick(Config.SKIN_COLORS),
         c = Pick(Config.SHIRT_COLORS), p = Pick(Config.PANTS_COLORS),
@@ -1104,7 +1096,10 @@ local function UpdateCustomer(cust, dt)
                 local bought = false
                 if cust.book and math.random() < Config.READ_BUY_CHANCE
                     and State.BookPrice(cust.book) <= cust.type.budget then
-                    local paid = State.SellBook(cust.book)
+                    local who = (cust.type and cust.type.name or "顾客") .. (cust.name and ("·" .. cust.name) or "")
+                    local sid = (not cust.fromCabinet) and cust.shelf or nil
+                    local sslot = (not cust.fromCabinet) and cust.slot or nil
+                    local paid = State.SellBook(cust.book, 0, false, who, sid, sslot)
                     cust.book = nil
                     bought = true
                     text = "+" .. (got + paid)
@@ -1123,16 +1118,25 @@ local function UpdateCustomer(cust, dt)
     end
 end
 
+local function CustomerLabel(cust)
+    if not cust then return "顾客" end
+    local tn = cust.type and cust.type.name or "顾客"
+    return cust.name and (tn .. "·" .. cust.name) or tn
+end
+
 -- ---------------------------------------------------------------- 结账与调饮共用完成逻辑
 local function CompleteCheckout(head, actor, isManual)
     local fx, fy = Map.counter.c + 1.5, Map.counter.r - 0.6
+    local who = CustomerLabel(head)
+    local sid = (not head.fromCabinet) and head.shelf or nil
+    local sslot = (not head.fromCabinet) and head.slot or nil
     if head.intent == "buy" then
         local bonus = 0.0
         local _, quality = State.BookInfo(head.book)
         if (head.type.id == "bookworm" or head.type.id == "collector") and quality and quality.id >= Config.Q_HARD then
             bonus = Config.COLLECTOR_BONUS
         end
-        local got, repd = State.SellBook(head.book, bonus, head.fromCabinet)
+        local got, repd = State.SellBook(head.book, bonus, head.fromCabinet, who, sid, sslot)
         World.AddFloat(fx, fy, "+" .. got, "gold")
         if repd < 0 then
             World.AddFloat(fx, fy - 0.6, "口碑" .. repd, "red")
@@ -1147,7 +1151,7 @@ local function CompleteCheckout(head, actor, isManual)
         end
         SetSay(head, Pick(THANKS_BUY_SAYS), 2.4, "cust")
     else
-        local got, dur = State.RentBook(head.book, head.rentDays)
+        local got, dur = State.RentBook(head.book, head.rentDays, who, sid, sslot)
         World.AddFloat(fx, fy, "+" .. got, "blue")
         SetSay(head, (dur or 1) .. "天后归还，谢谢", 2.4, "cust")
     end
@@ -1377,11 +1381,12 @@ local function UpdateBarista(dt)
 end
 
 -- ---------------------------------------------------------------- 店长（自动补货 + 亲手收银/榨汁 + 巡店）
+World.viewingShelfId = nil
 local function FindRestockShelf(pc, pr)
     if State.InvTotal() <= 0 then return nil, nil end
     local best, bestAcc, bestD = nil, nil, math.huge
     for i = 1, Map.SHELF_CAP do
-        if Map.shelves[i] and State.ShelfUnlocked(i) and State.ShelfMode(i) ~= "manual" and State.ShelfEmptyCount(i) > 0 then
+        if i ~= World.viewingShelfId and Map.shelves[i] and State.ShelfUnlocked(i) and State.ShelfMode(i) ~= "manual" and State.ShelfEmptyCount(i) > 0 then
             local acc = Map.Nearest(Map.shelves[i].access, pc, pr)
             if acc then
                 local d = math.abs(acc[1] - pc) + math.abs(acc[2] - pr)
@@ -1784,9 +1789,6 @@ function World.Update(dt)
     elseif World.phase == "night" then
         World.nightT = World.nightT + dt
         UpdateManager(dt)
-        if World.nightT >= Config.NIGHT_FADE_SEC then
-            World.StartNextDay()
-        end
         ComputeHint()
         return
     end

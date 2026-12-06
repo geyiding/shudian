@@ -62,19 +62,33 @@ function State.BookTier(titleOrId)
     return tiers[(ti and ti.tier) or 1] or tiers[1]
 end
 
--- ---------------------------------------------------------------- 书店等级（经验 = stats.earned）
-function State.CalcLevel(xp)
+-- ---------------------------------------------------------------- 书店星级评定（1~5 星，三项指标齐备后主动升星）
+local LEGACY_LV_XP = { 0, 500, 1500, 4000, 9000, 18000, 35000, 65000, 120000, 220000 }
+local starProgCache = {
+    curStar = 1, maxStar = #Config.LEVELS,
+    curInfo = nil, nextInfo = nil,
+    collect = 0, needCollect = 0, collectOk = true,
+    decor = 0, needDecor = 0, decorOk = true,
+    rep = 0, needRep = 0, repOk = true,
+    metCount = 3, ready = false, frac = 1,
+}
+
+local function CalcLegacyLevel(xp)
     xp = tonumber(xp) or 0
     local lv = 1
-    for i = 1, #Config.LEVELS do
-        if xp >= Config.LEVELS[i].xp then lv = Config.LEVELS[i].lv end
+    for i = 1, #LEGACY_LV_XP do
+        if xp >= LEGACY_LV_XP[i] then lv = i end
     end
     return lv
 end
 
+function State.CalcLevel(_xp)
+    return State.StoreLevel()
+end
+
 function State.StoreLevel()
     local d = State.data
-    return d and (d.level or 1) or 1
+    return Clamp((d and d.level) or 1, 1, #Config.LEVELS)
 end
 
 function State.LevelInfo(lv)
@@ -88,28 +102,77 @@ function State.NextLevelInfo()
     return Config.LEVELS[lv + 1]
 end
 
-function State.LevelProgress()
-    local d = State.data
+function State.StarProgress()
+    local sp = starProgCache
     local lv = State.StoreLevel()
-    if lv >= #Config.LEVELS then return 1, 0, 0 end
-    local cur = Config.LEVELS[lv].xp
-    local nxt = Config.LEVELS[lv + 1].xp
-    local xp = d and (d.stats.earned or 0) or 0
-    local span = math.max(1, nxt - cur)
-    return Clamp((xp - cur) / span, 0, 1), xp - cur, span
+    local curInfo = Config.LEVELS[lv]
+    local nxt = (lv < #Config.LEVELS) and Config.LEVELS[lv + 1] or nil
+    local colN = State.CollectionCount()
+    local decN = State.DecorScore()
+    local repN = math.floor((State.data and State.data.rep) or 0)
+    sp.curStar = lv
+    sp.maxStar = #Config.LEVELS
+    sp.curInfo = curInfo
+    sp.nextInfo = nxt
+    sp.collect = colN
+    sp.decor = decN
+    sp.rep = repN
+    if nxt then
+        local nc = nxt.needCollect or 0
+        local nd = nxt.needDecor or 0
+        local nr = nxt.needRep or 0
+        local cOk = colN >= nc
+        local dOk = decN >= nd
+        local rOk = repN >= nr
+        sp.needCollect = nc
+        sp.needDecor = nd
+        sp.needRep = nr
+        sp.collectOk = cOk
+        sp.decorOk = dOk
+        sp.repOk = rOk
+        sp.metCount = (cOk and 1 or 0) + (dOk and 1 or 0) + (rOk and 1 or 0)
+        sp.ready = (cOk and dOk and rOk)
+        local fc = (nc > 0) and Clamp(colN / nc, 0, 1) or 1
+        local fd = (nd > 0) and Clamp(decN / nd, 0, 1) or 1
+        local fr = (nr > 0) and Clamp(repN / nr, 0, 1) or 1
+        sp.frac = (fc + fd + fr) / 3
+    else
+        sp.needCollect, sp.needDecor, sp.needRep = 0, 0, 0
+        sp.collectOk, sp.decorOk, sp.repOk = true, true, true
+        sp.metCount = 3
+        sp.ready = false
+        sp.frac = 1
+    end
+    return sp
 end
 
-function State.SyncLevel()
+function State.CanPromoteStar()
+    local sp = State.StarProgress()
+    if not sp.nextInfo then return false, nil, "已达五星满星" end
+    if not sp.collectOk then return false, sp.nextInfo, "馆藏名著未达标" end
+    if not sp.decorOk then return false, sp.nextInfo, "店铺氛围未达标" end
+    if not sp.repOk then return false, sp.nextInfo, "顾客口碑未达标" end
+    return true, sp.nextInfo
+end
+
+function State.PromoteStar()
+    local ok, nxt, reason = State.CanPromoteStar()
+    if not ok or not nxt then return false, reason end
     local d = State.data
-    if not d then return false, 1 end
-    local target = State.CalcLevel(d.stats.earned or 0)
-    if target > (d.level or 1) then
-        d.level = target
-        State.pendingLevelUp = target
-        Touch()
-        return true, target
-    end
-    return false, d.level or 1
+    d.level = nxt.lv
+    State.pendingLevelUp = d.level
+    Touch()
+    return true, nxt
+end
+
+function State.LevelProgress()
+    local sp = State.StarProgress()
+    return sp.frac, sp.metCount, 3
+end
+
+-- 星级已改为三指标达标后由玩家主动升星，不再随累计营收自动晋级
+function State.SyncLevel()
+    return false, State.StoreLevel()
 end
 
 -- ---------------------------------------------------------------- 缓存加成（随 State.version 懒算，零分配）
@@ -303,9 +366,12 @@ function State.NewData()
         dayTime = 0,
         inventory = {},
         shelves = {},
+        shelfMarks = {},
         cabinets = { "", "", "", "" },
         shelfMode = {},
         rentals = {},
+        bookLog = {},
+        nextLogId = 1,
         upgrades = { menu = 0, cashier = 0, barista = 0, stamina = 0, sign = 0, shelfCap = 0 },
         staffDuty = { cashier = true, barista = true },
         pity = { [3] = 0, [4] = 0, [5] = 0 },
@@ -330,6 +396,7 @@ function State.NewData()
         local slots = {}
         for s = 1, MAX_SLOTS_PER_SHELF do slots[s] = "" end
         d.shelves[i] = slots
+        d.shelfMarks[i] = {}
     end
     -- 毛坯开局：送 6 本初始图书（含 5 本示范精讲典籍），摆好书架后立刻自动上架
     local starters = { "1:4", "2:3", "3:3", "4:4", "5:3", "6:2" }
@@ -393,6 +460,33 @@ function State.Load(tbl)
         end
     end
 
+    if type(tbl.shelfMarks) == "table" then
+        for i = 1, SHELF_COUNT do
+            local sm = tbl.shelfMarks[i] or tbl.shelfMarks[tostring(i)]
+            if type(sm) == "table" then
+                local dst = d.shelfMarks[i]
+                for s = 1, MAX_SLOTS_PER_SHELF do
+                    local m = sm[s] or sm[tostring(s)]
+                    if type(m) == "table" and d.shelves[i][s] == "" and State.BookInfo(m.key)
+                        and (m.status == "rented" or m.status == "sold" or m.status == "holding") then
+                        dst[s] = {
+                            status = m.status,
+                            key = m.key,
+                            rentalId = type(m.rentalId) == "number" and math.floor(m.rentalId) or nil,
+                            who = type(m.who) == "string" and m.who or nil,
+                            borrowDay = type(m.borrowDay) == "number" and math.floor(m.borrowDay) or nil,
+                            dueDay = type(m.dueDay) == "number" and math.floor(m.dueDay) or nil,
+                            days = type(m.days) == "number" and math.floor(m.days) or nil,
+                            fee = type(m.fee) == "number" and math.floor(m.fee) or nil,
+                            day = type(m.day) == "number" and math.floor(m.day) or nil,
+                            price = type(m.price) == "number" and math.floor(m.price) or nil,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
     if type(tbl.cabinets) == "table" then
         for i = 1, CABINET_COUNT do
             local k = tbl.cabinets[i]
@@ -416,7 +510,45 @@ function State.Load(tbl)
     if type(tbl.rentals) == "table" then
         for _, r in ipairs(tbl.rentals) do
             if type(r) == "table" and State.BookInfo(r.k) and type(r.d) == "number" then
-                d.rentals[#d.rentals + 1] = { k = r.k, d = math.floor(r.d) }
+                local due = math.floor(r.d)
+                local dur = (type(r.days) == "number" and r.days >= 1) and math.floor(r.days) or (Config.RENT_DAYS or 2)
+                local bDay = (type(r.borrowDay) == "number") and math.floor(r.borrowDay) or math.max(1, due - dur)
+                d.rentals[#d.rentals + 1] = {
+                    id = type(r.id) == "number" and math.floor(r.id) or nil,
+                    k = r.k,
+                    d = due,
+                    borrowDay = bDay,
+                    days = dur,
+                    who = (type(r.who) == "string" and r.who ~= "") and r.who or "到店读者",
+                    fee = (type(r.fee) == "number") and math.floor(r.fee) or State.RentFee(r.k),
+                    shelfId = type(r.shelfId) == "number" and math.floor(r.shelfId) or nil,
+                    slot = type(r.slot) == "number" and math.floor(r.slot) or nil,
+                }
+            end
+        end
+    end
+
+    d.bookLog = {}
+    d.nextLogId = math.max(1, int(tbl.nextLogId, 1))
+    if type(tbl.bookLog) == "table" then
+        for _, lg in ipairs(tbl.bookLog) do
+            if type(lg) == "table" and State.BookInfo(lg.k) and (lg.act == "sell" or lg.act == "rent" or lg.act == "return") then
+                local lid = int(lg.id, d.nextLogId)
+                if lid >= d.nextLogId then d.nextLogId = lid + 1 end
+                d.bookLog[#d.bookLog + 1] = {
+                    id = lid,
+                    act = lg.act,
+                    k = lg.k,
+                    day = math.max(1, int(lg.day, d.day)),
+                    dueDay = lg.dueDay and math.floor(lg.dueDay) or nil,
+                    days = lg.days and math.floor(lg.days) or nil,
+                    who = (type(lg.who) == "string" and lg.who ~= "") and lg.who or "到店读者",
+                    price = math.max(0, int(lg.price, 0)),
+                    returned = lg.returned == true,
+                    shelfId = type(lg.shelfId) == "number" and math.floor(lg.shelfId) or nil,
+                    slot = type(lg.slot) == "number" and math.floor(lg.slot) or nil,
+                }
+                if #d.bookLog >= 120 then break end
             end
         end
     end
@@ -504,15 +636,27 @@ function State.Load(tbl)
                     bid = nil
                 end
                 local def = Config.Find(Config.FURNITURE, it.type)
+                local st = Map.StageBounds(Map.StageFromZones(d.zones))
+                local cVal = math.floor(it.c)
+                local rVal = math.floor(it.r)
+                if srcVer < 5 and cVal < st.c0 then
+                    cVal = cVal + (st.c0 - 0)
+                end
                 local cand = {
                     uid = uid, type = it.type,
-                    c = math.floor(it.c), r = math.floor(it.r),
+                    c = cVal, r = rVal,
                     rot = (def and def.rotatable) and (int(it.rot, 0) % 2) or 0, bindId = bid,
                 }
                 if Map.ValidatePlacement(d.layout, d.zones, cand) then
                     d.layout[#d.layout + 1] = cand
                 else
-                    d.furnitureBag[it.type] = (d.furnitureBag[it.type] or 0) + 1
+                    local fc, fr = Map.FindAutoSpot(d.layout, d.zones, it.type, cand.rot)
+                    if fc then
+                        cand.c, cand.r = fc, fr
+                        d.layout[#d.layout + 1] = cand
+                    else
+                        d.furnitureBag[it.type] = (d.furnitureBag[it.type] or 0) + 1
+                    end
                 end
             end
         end
@@ -549,6 +693,12 @@ function State.Load(tbl)
                     local cand = { uid = uid, type = bp.type, c = bp.c, r = bp.r, rot = bp.rot or 0, bindId = bid }
                     if Map.ValidatePlacement(d.layout, d.zones, cand) then
                         d.layout[#d.layout + 1] = cand
+                    else
+                        local fc, fr = Map.FindAutoSpot(d.layout, d.zones, bp.type, cand.rot)
+                        if fc then
+                            cand.c, cand.r = fc, fr
+                            d.layout[#d.layout + 1] = cand
+                        end
                     end
                 end
             end
@@ -573,7 +723,12 @@ function State.Load(tbl)
         for k, _ in pairs(d.stats) do d.stats[k] = math.max(0, int(tbl.stats[k], 0)) end
     end
 
-    d.level = math.max(State.CalcLevel(d.stats.earned), Clamp(int(tbl.level, 1), 1, #Config.LEVELS))
+    if srcVer < 6 then
+        local oldLv = math.max(CalcLegacyLevel(d.stats.earned), Clamp(int(tbl.level, 1), 1, 10))
+        d.level = Clamp(math.ceil(oldLv / 2), 1, #Config.LEVELS)
+    else
+        d.level = Clamp(int(tbl.level, 1), 1, #Config.LEVELS)
+    end
 
     d.today = EmptyToday(d.rep)
     if type(tbl.today) == "table" then
@@ -663,8 +818,41 @@ function State.Serialize(extraBooks)
     for i, m in pairs(d.shelfMode or {}) do
         shelfMode[tostring(i)] = m
     end
+    local shelfMarks = {}
+    for i = 1, SHELF_COUNT do
+        local src = d.shelfMarks and d.shelfMarks[i]
+        if src then
+            local dst = nil
+            for s = 1, MAX_SLOTS_PER_SHELF do
+                local m = src[s]
+                if m then
+                    dst = dst or {}
+                    dst[tostring(s)] = {
+                        status = m.status, key = m.key, rentalId = m.rentalId,
+                        who = m.who, borrowDay = m.borrowDay, dueDay = m.dueDay,
+                        days = m.days, fee = m.fee, day = m.day, price = m.price,
+                    }
+                end
+            end
+            if dst then shelfMarks[tostring(i)] = dst end
+        end
+    end
     local rentals = {}
-    for i, r in ipairs(d.rentals) do rentals[i] = { k = r.k, d = r.d } end
+    for i, r in ipairs(d.rentals) do
+        rentals[i] = {
+            id = r.id, k = r.k, d = r.d, borrowDay = r.borrowDay, days = r.days,
+            who = r.who, fee = r.fee, shelfId = r.shelfId, slot = r.slot,
+        }
+    end
+    local bookLog = {}
+    for i, lg in ipairs(d.bookLog or {}) do
+        bookLog[i] = {
+            id = lg.id, act = lg.act, k = lg.k, day = lg.day,
+            dueDay = lg.dueDay, days = lg.days, who = lg.who,
+            price = lg.price, returned = lg.returned,
+            shelfId = lg.shelfId, slot = lg.slot,
+        }
+    end
     local orders = {}
     for i, o in ipairs(d.orders or {}) do
         orders[i] = {
@@ -707,9 +895,12 @@ function State.Serialize(extraBooks)
         dayTime = d.dayTime,
         inventory = inv,
         shelves = shelves,
+        shelfMarks = shelfMarks,
         cabinets = cabinets,
         shelfMode = shelfMode,
         rentals = rentals,
+        bookLog = bookLog,
+        nextLogId = d.nextLogId or 1,
         upgrades = up,
         staffDuty = {
             cashier = (not d.staffDuty) or (d.staffDuty.cashier ~= false),
@@ -789,7 +980,7 @@ function State.CountServed(ok)
 end
 
 function State.OfflineLimit()
-    return (State.StoreLevel() >= 7) and Config.OFFLINE_CAP_LV7 or Config.OFFLINE_CAP_BASE
+    return (State.StoreLevel() >= 4) and Config.OFFLINE_CAP_LV7 or Config.OFFLINE_CAP_BASE
 end
 
 -- 返回 rewardCoins, clampedSeconds（时间倒拨或不足 60 秒或无历史均返回 0, 0）
@@ -820,6 +1011,10 @@ end
 -- ---------------------------------------------------------------- 升级与派生值
 function State.Level(id)
     return State.data and State.data.upgrades[id] or 0
+end
+
+function State.ShopStage()
+    return Map.StageFromZones(State.data and State.data.zones)
 end
 
 function State.ZoneUnlocked(zoneId)
@@ -1158,6 +1353,16 @@ function State.CanUnlockZone(id)
     local z = Config.Find(Config.ZONES, id)
     if not z then return false, "无此区域" end
     if State.ZoneUnlocked(id) then return false, "已扩建" end
+    local prevId = nil
+    for i, zid in ipairs(Map.STAGE_ORDER) do
+        if zid == id then
+            prevId = (i > 1) and Map.STAGE_ORDER[i - 1] or nil
+            break
+        end
+    end
+    if prevId and not State.ZoneUnlocked(prevId) then
+        return false, "需先扩建上一阶"
+    end
     if (State.data.coins or 0) < z.cost then return false, "金币不足" end
     return true, z
 end
@@ -1349,7 +1554,7 @@ function State.ShelfMode(i)
 end
 
 function State.SetShelfMode(i, mode)
-    if State.StoreLevel() < 3 then return false, "3级解锁书架模式" end
+    if State.StoreLevel() < 2 then return false, "2星解锁书架模式" end
     if mode ~= "high" and mode ~= "balanced" and mode ~= "manual" then return false, "无效模式" end
     State.data.shelfMode[i] = mode
     Touch()
@@ -1428,22 +1633,42 @@ function State.BooksInStore()
     return State.BooksOnShelves() + State.BooksOnCabinets() + State.InvTotal()
 end
 
+function State.ShelfMark(i, s)
+    local marks = State.data and State.data.shelfMarks and State.data.shelfMarks[i]
+    return marks and marks[s] or nil
+end
+
 function State.PlaceOnShelf(i, key, preferSlot)
     if not State.ShelfUnlocked(i) then return nil end
     if (State.data.inventory[key] or 0) <= 0 then return nil end
     local cap = State.ShelfCapacity()
     local shelf = State.data.shelves[i]
+    local marks = State.data.shelfMarks and State.data.shelfMarks[i]
     local slot = nil
     if preferSlot and preferSlot <= cap and shelf[preferSlot] == "" then
         slot = preferSlot
     else
+        -- 优先挑彻底空位，其次“已买走”留痕位，再次“已借走”留痕位，绝不抢占“结账中”
         for s = 1, cap do
-            if shelf[s] == "" then slot = s break end
+            if shelf[s] == "" and not (marks and marks[s]) then slot = s break end
+        end
+        if not slot then
+            for s = 1, cap do
+                local m = marks and marks[s]
+                if shelf[s] == "" and m and m.status == "sold" then slot = s break end
+            end
+        end
+        if not slot then
+            for s = 1, cap do
+                local m = marks and marks[s]
+                if shelf[s] == "" and m and m.status == "rented" then slot = s break end
+            end
         end
     end
     if not slot then return nil end
     State.InvRemove(key)
     shelf[slot] = key
+    if marks then marks[slot] = nil end
     Touch()
     return slot
 end
@@ -1453,6 +1678,9 @@ function State.TakeDown(i, s)
     local key = shelf[s]
     if key == "" then return nil end
     shelf[s] = ""
+    if State.data.shelfMarks and State.data.shelfMarks[i] then
+        State.data.shelfMarks[i][s] = nil
+    end
     State.InvAdd(key, 1)
     return key
 end
@@ -1472,7 +1700,6 @@ function State.FillShelf(i, maxTake, force)
         return a.key < b.key
     end)
 
-    -- 均衡模式：优先挑书架上尚缺的品质
     local hasQ = {}
     if mode == "balanced" then
         for s = 1, cap do
@@ -1484,29 +1711,44 @@ function State.FillShelf(i, maxTake, force)
         end
     end
 
-    for s = 1, cap do
+    local function FillOneSlot(s)
+        local chosenIdx = nil
+        if mode == "balanced" then
+            for idx, item in ipairs(list) do
+                if item.count > 0 and not hasQ[item.q] then
+                    chosenIdx = idx
+                    hasQ[item.q] = true
+                    break
+                end
+            end
+        end
+        if not chosenIdx then
+            for idx, item in ipairs(list) do
+                if item.count > 0 then chosenIdx = idx break end
+            end
+        end
+        if not chosenIdx then return false end
+        local item = list[chosenIdx]
+        State.PlaceOnShelf(i, item.key, s)
+        item.count = item.count - 1
+        placed = placed + 1
+        return true
+    end
+
+    local marks = State.data.shelfMarks and State.data.shelfMarks[i]
+    for pass = 1, 3 do
         if placed >= limit then break end
-        if State.data.shelves[i][s] == "" then
-            local chosenIdx = nil
-            if mode == "balanced" then
-                for idx, item in ipairs(list) do
-                    if item.count > 0 and not hasQ[item.q] then
-                        chosenIdx = idx
-                        hasQ[item.q] = true
-                        break
-                    end
+        for s = 1, cap do
+            if placed >= limit then break end
+            if State.data.shelves[i][s] == "" then
+                local m = marks and marks[s]
+                local match = (pass == 1 and not m)
+                    or (pass == 2 and m and m.status == "sold")
+                    or (pass == 3 and m and m.status == "rented")
+                if match then
+                    if not FillOneSlot(s) then return placed end
                 end
             end
-            if not chosenIdx then
-                for idx, item in ipairs(list) do
-                    if item.count > 0 then chosenIdx = idx break end
-                end
-            end
-            if not chosenIdx then break end
-            local item = list[chosenIdx]
-            State.PlaceOnShelf(i, item.key, s)
-            item.count = item.count - 1
-            placed = placed + 1
         end
     end
     return placed
@@ -1565,6 +1807,10 @@ function State.TakeForCustomer(i, s, isCabinet)
     local key = shelf[s]
     if key == "" then return nil end
     shelf[s] = ""
+    local marks = State.data.shelfMarks and State.data.shelfMarks[i]
+    if marks then
+        marks[s] = { status = "holding", key = key }
+    end
     Touch()
     return key
 end
@@ -1575,31 +1821,112 @@ function State.ReturnBook(i, s, key, isCabinet)
         Touch()
     elseif not isCabinet and i and s and State.ShelfUnlocked(i) and State.data.shelves[i][s] == "" then
         State.data.shelves[i][s] = key
+        local marks = State.data.shelfMarks and State.data.shelfMarks[i]
+        if marks and marks[s] and marks[s].status == "holding" then
+            marks[s] = nil
+        end
         Touch()
     else
+        if not isCabinet and i and s and State.data.shelfMarks and State.data.shelfMarks[i] then
+            local m = State.data.shelfMarks[i][s]
+            if m and m.status == "holding" then
+                State.data.shelfMarks[i][s] = nil
+            end
+        end
         State.InvAdd(key, 1)
     end
 end
 
--- ---------------------------------------------------------------- 售出 / 借阅
-function State.SellBook(key, bonus, inCabinet)
+-- ---------------------------------------------------------------- 售出 / 借阅 / 图书管理员流通台账
+local function PushBookLog(entry)
+    local d = State.data
+    if not d then return nil end
+    d.bookLog = d.bookLog or {}
+    local id = d.nextLogId or 1
+    d.nextLogId = id + 1
+    entry.id = id
+    table.insert(d.bookLog, 1, entry)
+    while #d.bookLog > 120 do table.remove(d.bookLog) end
+    return id
+end
+
+function State.SellBook(key, bonus, inCabinet, buyerName, shelfId, slot)
     local price = State.BookPrice(key, inCabinet)
     if bonus and bonus > 0 then price = price * (1 + bonus) end
     local got = State.Earn(price, "sell")
     local d = State.data
+    local who = (type(buyerName) == "string" and buyerName ~= "") and buyerName or "到店顾客"
     d.stats.sold = d.stats.sold + 1
     d.today.soldCount = (d.today.soldCount or 0) + 1
+    PushBookLog({
+        act = "sell",
+        k = key,
+        day = d.day,
+        who = who,
+        price = got,
+        shelfId = (not inCabinet) and shelfId or nil,
+        slot = (not inCabinet) and slot or nil,
+    })
+    if not inCabinet and shelfId and slot and d.shelves[shelfId] and d.shelves[shelfId][slot] == "" then
+        d.shelfMarks = d.shelfMarks or {}
+        d.shelfMarks[shelfId] = d.shelfMarks[shelfId] or {}
+        d.shelfMarks[shelfId][slot] = {
+            status = "sold",
+            key = key,
+            day = d.day,
+            who = who,
+            price = got,
+        }
+    end
     local _, quality = State.BookInfo(key)
     if quality and quality.rep ~= 0 then State.AddRep(quality.rep) end
+    Touch()
     return got, quality and quality.rep or 0
 end
 
-function State.RentBook(key, days)
+function State.RentBook(key, days, borrowerName, shelfId, slot)
     local fee = State.RentFee(key)
     local got = State.Earn(fee, "rent")
     local dur = math.max(1, math.floor(days or Config.RENT_DAYS))
     local d = State.data
-    d.rentals[#d.rentals + 1] = { k = key, d = d.day + dur }
+    local who = (type(borrowerName) == "string" and borrowerName ~= "") and borrowerName or "到店读者"
+    local logId = PushBookLog({
+        act = "rent",
+        k = key,
+        day = d.day,
+        dueDay = d.day + dur,
+        days = dur,
+        who = who,
+        price = got,
+        returned = false,
+        shelfId = shelfId,
+        slot = slot,
+    })
+    d.rentals[#d.rentals + 1] = {
+        id = logId,
+        k = key,
+        d = d.day + dur,
+        borrowDay = d.day,
+        days = dur,
+        who = who,
+        fee = got,
+        shelfId = shelfId,
+        slot = slot,
+    }
+    if shelfId and slot and d.shelves[shelfId] and d.shelves[shelfId][slot] == "" then
+        d.shelfMarks = d.shelfMarks or {}
+        d.shelfMarks[shelfId] = d.shelfMarks[shelfId] or {}
+        d.shelfMarks[shelfId][slot] = {
+            status = "rented",
+            key = key,
+            rentalId = logId,
+            who = who,
+            borrowDay = d.day,
+            dueDay = d.day + dur,
+            days = dur,
+            fee = got,
+        }
+    end
     d.stats.rented = d.stats.rented + 1
     d.today.rentedCount = (d.today.rentedCount or 0) + 1
     Touch()
@@ -1608,10 +1935,41 @@ end
 
 function State.ProcessReturns()
     local d = State.data
+    local cap = State.ShelfCapacity()
     local kept, n = {}, 0
     for _, r in ipairs(d.rentals) do
         if r.d <= d.day then
-            State.InvAdd(r.k, 1)
+            if r.shelfId and r.slot and d.shelfMarks and d.shelfMarks[r.shelfId] then
+                local m = d.shelfMarks[r.shelfId][r.slot]
+                if m and m.status == "rented" and (m.rentalId == r.id or m.key == r.k) then
+                    d.shelfMarks[r.shelfId][r.slot] = nil
+                end
+            end
+            -- 原书架位空着且无其他印记时直接放回原书架格，否则收入库存
+            if r.shelfId and r.slot and r.slot <= cap and State.ShelfUnlocked(r.shelfId)
+                and d.shelves[r.shelfId][r.slot] == ""
+                and not (d.shelfMarks and d.shelfMarks[r.shelfId] and d.shelfMarks[r.shelfId][r.slot]) then
+                d.shelves[r.shelfId][r.slot] = r.k
+            else
+                State.InvAdd(r.k, 1)
+            end
+            if r.id and d.bookLog then
+                for _, lg in ipairs(d.bookLog) do
+                    if lg.id == r.id then
+                        lg.returned = true
+                        break
+                    end
+                end
+            end
+            PushBookLog({
+                act = "return",
+                k = r.k,
+                day = d.day,
+                who = (r.who and r.who ~= "") and r.who or "到店读者",
+                price = 0,
+                shelfId = r.shelfId,
+                slot = r.slot,
+            })
             n = n + 1
         else
             kept[#kept + 1] = r
@@ -1620,6 +1978,219 @@ function State.ProcessReturns()
     d.rentals = kept
     Touch()
     return n
+end
+
+-- 查询某书架虽被补货占用原槽位、但仍处于“已借走”或“今日已买走”的流转记录
+function State.ShelfDisplacedMarks(shelfId, out)
+    out = out or {}
+    for i = #out, 1, -1 do out[i] = nil end
+    local d = State.data
+    if not d then return out end
+    local cap = State.ShelfCapacity()
+    local marks = d.shelfMarks and d.shelfMarks[shelfId]
+    local shownRental = {}
+    if marks then
+        for s = 1, cap do
+            local m = marks[s]
+            if m and m.status == "rented" and m.rentalId then
+                shownRental[m.rentalId] = true
+            end
+        end
+    end
+    for _, r in ipairs(d.rentals or {}) do
+        if r.shelfId == shelfId and not (r.id and shownRental[r.id]) and State.BookInfo(r.k) then
+            local rem = math.max(1, (r.d or d.day) - d.day)
+            local bDay = r.borrowDay or math.max(1, (r.d or d.day) - (r.days or 2))
+            out[#out + 1] = {
+                status = "rented",
+                key = r.k,
+                rentalId = r.id,
+                who = r.who or "到店读者",
+                borrowDay = bDay,
+                dueDay = r.d or (d.day + rem),
+                days = r.days or 2,
+                fee = r.fee or State.RentFee(r.k),
+            }
+        end
+    end
+    for _, lg in ipairs(d.bookLog or {}) do
+        if lg.act == "sell" and lg.day == d.day and lg.shelfId == shelfId and State.BookInfo(lg.k) then
+            local slotMark = marks and lg.slot and marks[lg.slot]
+            local alreadyOnSlot = slotMark and slotMark.status == "sold" and slotMark.key == lg.k and slotMark.day == lg.day
+            if not alreadyOnSlot then
+                out[#out + 1] = {
+                    status = "sold",
+                    key = lg.k,
+                    who = lg.who or "到店顾客",
+                    day = lg.day,
+                    price = lg.price or 0,
+                }
+            end
+        end
+    end
+    return out
+end
+
+function State.ShelfRowSlot(slotIdx)
+    slotIdx = math.max(1, math.floor(slotIdx or 1))
+    local row = (slotIdx - 1) // 4 + 1
+    local col = (slotIdx - 1) % 4 + 1
+    return row, col
+end
+
+local function FillSnapshotEntry(out, idx, item)
+    out[idx] = item
+    return item
+end
+
+function State.BuildLibrarySnapshot(out)
+    local d = State.data
+    out = out or {}
+    local counts = out.counts or {}
+    counts.onShelf = 0
+    counts.onCabinet = 0
+    counts.inStock = 0
+    counts.rented = 0
+    counts.sold = 0
+    counts.totalActive = 0
+    out.counts = counts
+
+    local entries = out.entries or {}
+    for i = #entries, 1, -1 do entries[i] = nil end
+    out.entries = entries
+
+    local logs = out.logs or {}
+    for i = #logs, 1, -1 do logs[i] = nil end
+    out.logs = logs
+
+    if not d then return out end
+    local cap = State.ShelfCapacity()
+
+    -- 1. 在架图书（精确到书架号 + 第几排第几位）
+    for i = 1, SHELF_COUNT do
+        if State.ShelfUnlocked(i) and d.shelves and d.shelves[i] then
+            for s = 1, cap do
+                local key = d.shelves[i][s]
+                if key and key ~= "" and State.BookInfo(key) then
+                    local row, col = State.ShelfRowSlot(s)
+                    counts.onShelf = counts.onShelf + 1
+                    FillSnapshotEntry(entries, #entries + 1, {
+                        status = "shelf",
+                        key = key,
+                        shelfId = i,
+                        slot = s,
+                        row = row,
+                        col = col,
+                        count = 1,
+                        locText = "书架 " .. i .. " · 第" .. row .. "排第" .. col .. "位",
+                        shortLoc = "架" .. i .. "·" .. row .. "排",
+                    })
+                end
+            end
+        end
+    end
+
+    -- 2. 典藏展柜陈列
+    for i = 1, CABINET_COUNT do
+        if State.CabinetSlotActive(i) and d.cabinets and d.cabinets[i] and d.cabinets[i] ~= "" then
+            local key = d.cabinets[i]
+            if State.BookInfo(key) then
+                counts.onCabinet = counts.onCabinet + 1
+                counts.onShelf = counts.onShelf + 1
+                FillSnapshotEntry(entries, #entries + 1, {
+                    status = "shelf",
+                    key = key,
+                    cabinetId = i,
+                    count = 1,
+                    locText = "典藏展柜 · 第" .. i .. "席",
+                    shortLoc = "展柜" .. i,
+                })
+            end
+        end
+    end
+
+    -- 3. 仓库库存（待上架）
+    local invTmp = {}
+    State.InvList(invTmp)
+    for _, it in ipairs(invTmp) do
+        counts.inStock = counts.inStock + (it.count or 1)
+        FillSnapshotEntry(entries, #entries + 1, {
+            status = "stock",
+            key = it.key,
+            count = it.count or 1,
+            locText = "仓库待上架（共 " .. (it.count or 1) .. " 本）",
+            shortLoc = (it.count or 1) > 1 and ("在库×" .. it.count) or "仓库在库",
+        })
+    end
+
+    -- 4. 当前外借中（含借阅人、借出日、精确归还日与剩余天数，归还前始终保留）
+    for _, r in ipairs(d.rentals or {}) do
+        if State.BookInfo(r.k) then
+            local dueDay = r.d or (d.day + 1)
+            local rem = math.max(1, dueDay - d.day)
+            local bDay = r.borrowDay or math.max(1, dueDay - (r.days or 2))
+            local who = (r.who and r.who ~= "") and r.who or "到店读者"
+            counts.rented = counts.rented + 1
+            FillSnapshotEntry(entries, #entries + 1, {
+                status = "rented",
+                key = r.k,
+                who = who,
+                shelfId = r.shelfId,
+                slot = r.slot,
+                borrowDay = bDay,
+                dueDay = dueDay,
+                remDays = rem,
+                fee = r.fee or State.RentFee(r.k),
+                count = 1,
+                locText = who .. " · 第" .. dueDay .. "天归还（余 " .. rem .. " 天）",
+                shortLoc = "第" .. dueDay .. "天还",
+            })
+        end
+    end
+
+    -- 5. 借售流通档案（tab 2 保留全部流水；tab 1 全览仅保留今日已买走，隔夜自动清除）
+    for _, lg in ipairs(d.bookLog or {}) do
+        if State.BookInfo(lg.k) then
+            local who = (lg.who and lg.who ~= "") and lg.who or "到店顾客"
+            local detailTxt
+            if lg.act == "sell" then
+                detailTxt = "第" .. lg.day .. "天 · " .. who .. " 以 ¥" .. (lg.price or 0) .. " 购走"
+                if lg.day == d.day then
+                    counts.sold = counts.sold + 1
+                    FillSnapshotEntry(entries, #entries + 1, {
+                        status = "sold",
+                        key = lg.k,
+                        who = who,
+                        day = lg.day,
+                        shelfId = lg.shelfId,
+                        slot = lg.slot,
+                        price = lg.price or 0,
+                        count = 1,
+                        locText = "今日 " .. who .. " ¥" .. (lg.price or 0) .. " 购走（隔夜清除）",
+                        shortLoc = "今日已买",
+                    })
+                end
+            elseif lg.act == "rent" then
+                local stTag = lg.returned and "已按期归还" or ("第" .. (lg.dueDay or (lg.day + 2)) .. "天归还")
+                detailTxt = "第" .. lg.day .. "天 · " .. who .. " 借走（押金¥" .. (lg.price or 0) .. " · " .. stTag .. "）"
+            else
+                detailTxt = "第" .. lg.day .. "天 · " .. who .. " 已归还入库"
+            end
+            logs[#logs + 1] = {
+                id = lg.id,
+                act = lg.act,
+                key = lg.k,
+                day = lg.day,
+                who = who,
+                price = lg.price or 0,
+                returned = lg.returned == true,
+                detailText = detailTxt,
+            }
+        end
+    end
+
+    counts.totalActive = counts.onShelf + counts.inStock + counts.rented
+    return out
 end
 
 -- ---------------------------------------------------------------- 盲盒与保底
@@ -1680,7 +2251,7 @@ end
 function State.OpenBox(boxId)
     local box = Config.Find(Config.BOXES, boxId)
     if not box then return false, "无此盲盒" end
-    if not State.BoxUnlocked(boxId) then return false, (box.unlockLv or 1) .. "级解锁" end
+    if not State.BoxUnlocked(boxId) then return false, (box.unlockLv or 1) .. "星解锁" end
     if not State.Spend(box.cost) then return false, "金币不足" end
     local d = State.data
     d.stats.boxes = d.stats.boxes + 1
@@ -1742,6 +2313,18 @@ function State.StartNextDay()
     d.day = d.day + 1
     d.dayTime = 0
     d.today = EmptyToday(d.rep)
+    -- 隔夜自动清除书架上的“已买走”与临时“结账中”印记；“已借走”始终保留直至归还日
+    if d.shelfMarks then
+        for i = 1, SHELF_COUNT do
+            local sm = d.shelfMarks[i]
+            if sm then
+                for s = 1, MAX_SLOTS_PER_SHELF do
+                    local m = sm[s]
+                    if m and m.status ~= "rented" then sm[s] = nil end
+                end
+            end
+        end
+    end
     local returned = State.ProcessReturns()
     State.GenerateOrders()
     Touch()

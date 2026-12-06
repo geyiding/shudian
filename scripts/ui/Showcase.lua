@@ -166,16 +166,16 @@ function Showcase:PlayLevelUp(lv, onDone)
     self.active = true
     self.done = false
     self.mode = "levelup"
-    self.q = (lv >= 8) and 6 or 5
+    self.q = (lv >= 4) and 6 or 5
     self.isNew = true
     self.t = 0
     self.preBlack = 0
     self.animT = 0
     self.shakeT = 0.25
     self.canSkip = true
-    self.heroTxt = "书店升级!"
+    self.heroTxt = "星级晋升!"
     self.subTxt = info and info.title or "更上一层楼"
-    self.lvNumTxt = "Lv." .. lv
+    self.lvNumTxt = lv .. "星"
     self.unlockTxt = info and info.unlock or ""
     self.onDone = onDone
     self.onCabinet = nil

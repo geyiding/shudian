@@ -27,6 +27,10 @@ local wrap = {
             W(string.format("FPR %g %g %g %g %s %s", p[1], p[2], p[3], p[4], C(p[5]), C(p[6])))
         elseif p.kind == "L" then
             W(string.format("FPL %g %g %g %g %s %s", p[1], p[2], p[3], p[4], C(p[5]), C(p[6])))
+        elseif p.kind == "B" then
+            W(string.format("FPB %g %g %g %g %g %g %s %s", p[1], p[2], p[3], p[4], p[5], p[6], C(p[7]), C(p[8])))
+        elseif p.kind == "G" then
+            W(string.format("FPG %g %g %g %g %g %g %s %s", p[1], p[2], p[3], p[4], p[5], p[6], C(p[7]), C(p[8])))
         elseif p.kind == "I" then
             local Art = package.loaded["render/Art"]
             local e = Art and Art._LookupHandle and Art._LookupHandle(p.img)
@@ -58,7 +62,7 @@ for name, fn in pairs(wrap) do
         fn(...)
     end
 end
-local origR, origL = nvgRadialGradient, nvgLinearGradient
+local origR, origL, origB, origG = nvgRadialGradient, nvgLinearGradient, nvgBoxGradient, nvgBoxGradientGaussian
 nvgRadialGradient = function(vg, cx, cy, r1, r2, c1, c2)
     origR(vg, cx, cy, r1, r2, c1, c2)
     return { kind = "R", cx, cy, r1, r2, c1, c2 }
@@ -66,6 +70,14 @@ end
 nvgLinearGradient = function(vg, x1, y1, x2, y2, c1, c2)
     origL(vg, x1, y1, x2, y2, c1, c2)
     return { kind = "L", x1, y1, x2, y2, c1, c2 }
+end
+nvgBoxGradient = function(vg, x, y, w, h, r, f, c1, c2)
+    origB(vg, x, y, w, h, r, f, c1, c2)
+    return { kind = "B", x, y, w, h, r, f, c1, c2 }
+end
+nvgBoxGradientGaussian = function(vg, x, y, w, h, r, f, c1, c2)
+    origG(vg, x, y, w, h, r, f, c1, c2)
+    return { kind = "G", x, y, w, h, r, f, c1, c2 }
 end
 
 function Rec.Begin()

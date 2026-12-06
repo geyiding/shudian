@@ -26,20 +26,56 @@ function Map.IdxToTile(i)
     return z % COLS, z // COLS
 end
 
--- 4 个经营分区矩形
-Map.ZONES = {
-    front    = { id = "front",    c0 = 0,  r0 = 12, c1 = 10, r1 = 23 },
-    reading  = { id = "reading",  c0 = 11, r0 = 12, c1 = 17, r1 = 23 },
-    gallery  = { id = "gallery",  c0 = 0,  r0 = 2,  c1 = 8,  r1 = 11 },
-    corridor = { id = "corridor", c0 = 9,  r0 = 2,  c1 = 17, r1 = 11 },
+-- 4 阶完整围合店铺尺寸（以正门 x=72, c=8..9 为中心对称扩建，保留原室内家具不动）
+Map.STAGE_ORDER = { "front", "reading", "gallery", "corridor" }
+Map.STAGES = {
+    [1] = {
+        id = "front", name = "街角小书铺",
+        c0 = 4, c1 = 13, r0 = 12, r1 = 23,
+        x0 = 32, x1 = 112, y0 = 96, wallTopY = 64,
+        windows = { 37, 83 }, frames = {}, clockX = 68,
+        trees = { 44, 84 }, lamps = { 31, 105 },
+        defCx = 72, defCy = 150, defZ = 4.2,
+    },
+    [2] = {
+        id = "reading", name = "临街书屋",
+        c0 = 2, c1 = 15, r0 = 10, r1 = 23,
+        x0 = 16, x1 = 128, y0 = 80, wallTopY = 48,
+        windows = { 22, 98 }, frames = { 50, 82 }, clockX = 68,
+        trees = { 38, 90 }, lamps = { 18, 118 },
+        defCx = 72, defCy = 142, defZ = 3.8,
+    },
+    [3] = {
+        id = "gallery", name = "复古沙龙馆",
+        c0 = 1, c1 = 16, r0 = 6, r1 = 23,
+        x0 = 8, x1 = 136, y0 = 48, wallTopY = 16,
+        windows = { 14, 60, 106 }, frames = { 43 }, clockX = 91,
+        trees = { 34, 94 }, lamps = { 11, 125 },
+        defCx = 72, defCy = 126, defZ = 3.5,
+    },
+    [4] = {
+        id = "corridor", name = "传世藏书殿",
+        c0 = 0, c1 = 17, r0 = 2, r1 = 23,
+        x0 = 0, x1 = 144, y0 = 16, wallTopY = -16,
+        windows = { 12, 60, 108 }, frames = { 42 }, clockX = 92,
+        trees = { 32, 96 }, lamps = { 4, 132 },
+        defCx = 72, defCy = 110, defZ = 3.5,
+    },
 }
 
--- 固定建筑元素
+Map.ZONES = {
+    front    = Map.STAGES[1],
+    reading  = Map.STAGES[2],
+    gallery  = Map.STAGES[3],
+    corridor = Map.STAGES[4],
+}
+
+-- 固定建筑元素（按 4 阶最大房间兜底）
 Map.windows = { 2, 7, 13 }
 Map.wallFrames = { 5, 11 }
 Map.door = { { 8, 24 }, { 9, 24 } }
-Map.streetLamps = { { 2, 25 }, { 15, 25 } }
-Map.trees = { { 5, 25 }, { 12, 25 } }
+Map.streetLamps = { { 4, 25 }, { 13, 25 } }
+Map.trees = { { 5, 25 }, { 11, 25 } }
 
 -- 由 Map.ApplyLayout 动态填充的家具与功能位表
 Map.layoutItems = {}
@@ -58,26 +94,58 @@ local kindGrid = {}
 local refGrid = {}
 local blocked = {}
 local curZones = { front = true }
+local curStage = 1
 local patrolList = {}
 
+function Map.StageFromZones(zones)
+    if not zones then return 1 end
+    local s = 1
+    for i = 2, #Map.STAGE_ORDER do
+        if zones[Map.STAGE_ORDER[i]] == true then
+            s = i
+        else
+            break
+        end
+    end
+    return s
+end
+
+function Map.CurrentStage()
+    return curStage
+end
+
+function Map.StageBounds(stage)
+    return Map.STAGES[stage or curStage] or Map.STAGES[1]
+end
+
+local function IsTileInStage(stage, c, r)
+    local st = Map.STAGES[stage or 1] or Map.STAGES[1]
+    return c >= st.c0 and c <= st.c1 and r >= st.r0 and r <= st.r1
+end
+
 local function IsZoneOpen(zones, zid)
-    if not zid or zid == "front" then return true end
-    return zones ~= nil and zones[zid] == true
+    local stage = Map.StageFromZones(zones)
+    local req = 1
+    for i, name in ipairs(Map.STAGE_ORDER) do
+        if name == zid then req = i break end
+    end
+    return stage >= req
 end
 
 function Map.ZoneOfTile(c, r)
-    if r <= 1 then return "wall" end
     if r == 24 then return "frontwall" end
     if r >= 25 then return "street" end
-    if r >= 12 then
-        return (c <= 10) and "front" or "reading"
-    else
-        return (c <= 8) and "gallery" or "corridor"
+    for i = 1, #Map.STAGES do
+        local st = Map.STAGES[i]
+        if c >= st.c0 and c <= st.c1 and r >= st.r0 and r <= st.r1 then
+            return st.id
+        end
     end
+    return "wall"
 end
 
 function Map.ZoneCenter(zid)
-    local z = Map.ZONES[zid] or Map.ZONES.front
+    local z = Map.ZONES[zid] or Map.STAGES[1]
     return (z.c0 + z.c1 + 1) * 4, (z.r0 + z.r1 + 1) * 4
 end
 
@@ -85,8 +153,8 @@ function Map.InBounds(c, r)
     return c >= 0 and c < COLS and r >= 0 and r < ROWS
 end
 
-function Map.IsInterior(c, r)
-    return c >= 0 and c < COLS and r >= 2 and r <= 23
+function Map.IsInterior(c, r, stage)
+    return IsTileInStage(stage or curStage, c, r)
 end
 
 function Map.ItemFootprint(typeId, rot)
@@ -153,16 +221,15 @@ end
 
 local function BuildGridFromLayout(layout, zones)
     curZones = zones or { front = true }
+    curStage = Map.StageFromZones(curZones)
     for r = 0, ROWS - 1 do
         for c = 0, COLS - 1 do
-            if r <= 1 or r == 24 then
-                SetCell(c, r, "wall", nil, true)
-            elseif r >= 25 then
+            if r >= 25 then
                 SetCell(c, r, "street", nil, true)
+            elseif IsTileInStage(curStage, c, r) then
+                SetCell(c, r, "floor", nil, false)
             else
-                local z = Map.ZoneOfTile(c, r)
-                local open = IsZoneOpen(curZones, z)
-                SetCell(c, r, "floor", nil, not open)
+                SetCell(c, r, "wall", nil, true)
             end
         end
     end
@@ -353,24 +420,24 @@ function Map.ApplyLayout(layout, zones)
         end
     end
 
-    -- 刷新店长巡逻点（仅取已开放且可行走坐标）
+    -- 刷新店长巡逻点（仅取当前店面范围内可行走坐标）
     ClearArray(patrolList)
     local candidates = {
-        { 5, 19, "front" }, { 8, 19, "front" }, { 3, 16, "front" }, { 6, 15, "front" },
-        { 13, 18, "reading" }, { 15, 15, "reading" },
-        { 4, 6, "gallery" }, { 4, 9, "gallery" },
-        { 12, 6, "corridor" }, { 14, 9, "corridor" },
+        { 6, 19 }, { 11, 19 }, { 8, 17 }, { 6, 15 }, { 11, 15 },
+        { 3, 18 }, { 14, 18 }, { 4, 11 }, { 13, 11 },
+        { 4, 7 }, { 13, 7 }, { 8, 5 },
     }
     for _, pt in ipairs(candidates) do
-        if IsZoneOpen(curZones, pt[3]) and Map.IsWalkable(pt[1], pt[2]) then
+        if IsTileInStage(curStage, pt[1], pt[2]) and Map.IsWalkable(pt[1], pt[2]) then
             patrolList[#patrolList + 1] = pt
         end
     end
     if #patrolList == 0 then
-        for r = 22, 12, -1 do
-            for c = 0, 10 do
+        local st = Map.StageBounds(curStage)
+        for r = st.r1 - 1, st.r0, -1 do
+            for c = st.c0, st.c1 do
                 if Map.IsWalkable(c, r) then
-                    patrolList[#patrolList + 1] = { c, r, "front" }
+                    patrolList[#patrolList + 1] = { c, r }
                     if #patrolList >= 4 then break end
                 end
             end
@@ -493,18 +560,16 @@ function Map.ValidatePlacement(layout, zones, candidate, ignoreUid)
     if not def then return false, "未知家具" end
     local w, h = Map.ItemFootprint(candidate.type, candidate.rot or 0)
     local c0, r0 = candidate.c, candidate.r
-    if c0 < 0 or c0 + w > COLS or r0 < 2 or r0 + h > 24 then
-        return false, "超出室内墙壁范围"
+    local stage = Map.StageFromZones(zones)
+    local st = Map.StageBounds(stage)
+    if c0 < st.c0 or c0 + w - 1 > st.c1 or r0 < st.r0 or r0 + h - 1 > st.r1 then
+        return false, "超出当前店面范围"
     end
 
-    -- 检查覆盖格是否已解锁 & 是否堵门（正门前 2×2 落脚区 c=8..9, r=22..23）
+    -- 检查是否堵门（正门前 2×2 落脚区 c=8..9, r=22..23）
     for dy = 0, h - 1 do
         for dx = 0, w - 1 do
             local tc, tr = c0 + dx, r0 + dy
-            local z = Map.ZoneOfTile(tc, tr)
-            if not IsZoneOpen(zones, z) then
-                return false, "需先扩建该区域"
-            end
             if def.layer ~= "rug" and (tc == 8 or tc == 9) and (tr == 22 or tr == 23) then
                 return false, "门口区域需保留过道"
             end
@@ -534,13 +599,11 @@ function Map.ValidatePlacement(layout, zones, candidate, ignoreUid)
         return true, nil
     end
 
-    -- 临时构建可行走网格：从门口 (8, 23) 做 BFS，验证所有功能家具至少有一侧可到达
+    -- 临时构建可行走网格：从门口 (8, 23) 做 BFS，验证当前店面所有功能家具至少有一侧可到达
     for i = 1, COLS * ROWS do simBlocked[i] = true end
-    for r = 2, 23 do
-        for c = 0, COLS - 1 do
-            if IsZoneOpen(zones, Map.ZoneOfTile(c, r)) then
-                simBlocked[Idx(c, r)] = false
-            end
+    for r = st.r0, st.r1 do
+        for c = st.c0, st.c1 do
+            simBlocked[Idx(c, r)] = false
         end
     end
     for _, it in ipairs(merged) do
@@ -567,7 +630,7 @@ function Map.ValidatePlacement(layout, zones, candidate, ignoreUid)
         local cc, cr = Map.IdxToTile(cur)
         for _, d in ipairs(DIRS) do
             local nc, nr = cc + d[1], cr + d[2]
-            if nc >= 0 and nc < COLS and nr >= 2 and nr <= 23 then
+            if nc >= st.c0 and nc <= st.c1 and nr >= st.r0 and nr <= st.r1 then
                 local ni = Idx(nc, nr)
                 if simVis[ni] ~= simStamp and not simBlocked[ni] then
                     simVis[ni] = simStamp
@@ -583,7 +646,7 @@ function Map.ValidatePlacement(layout, zones, candidate, ignoreUid)
             local iw, ih = Map.ItemFootprint(it.type, it.rot or 0)
             local reachCount = 0
             local function chk(tc, tr)
-                if tc >= 0 and tc < COLS and tr >= 2 and tr <= 23 then
+                if tc >= st.c0 and tc <= st.c1 and tr >= st.r0 and tr <= st.r1 then
                     if simVis[Idx(tc, tr)] == simStamp then reachCount = reachCount + 1 end
                 end
             end
@@ -607,18 +670,19 @@ end
 -- 为选购的新家具自动寻找一个不碰撞、不堵路的舒适落点
 function Map.FindAutoSpot(layout, zones, typeId, rot)
     local rRot = rot or 0
-    -- 按常见推荐站位优先搜索，再退化全图扫描
+    local stage = Map.StageFromZones(zones)
+    local st = Map.StageBounds(stage)
     local anchors = {
-        counter    = { { 2, 20 }, { 1, 20 }, { 1, 19 }, { 5, 19 } },
-        bar        = { { 12, 20 }, { 7, 20 }, { 11, 20 }, { 6, 19 } },
-        shelf      = { { 1, 14 }, { 4, 14 }, { 1, 17 }, { 4, 17 }, { 7, 14 }, { 12, 13 }, { 1, 3 } },
-        read_table = { { 7, 16 }, { 7, 18 }, { 14, 16 }, { 14, 19 }, { 2, 17 } },
-        book_table = { { 7, 14 }, { 10, 8 }, { 14, 8 }, { 4, 14 } },
-        cabinet    = { { 1, 4 }, { 5, 4 }, { 1, 8 }, { 5, 8 }, { 1, 13 } },
-        sofa       = { { 12, 14 }, { 3, 6 }, { 7, 14 }, { 2, 13 } },
-        rug_red    = { { 2, 15 }, { 1, 19 }, { 2, 4 } },
-        rug_green  = { { 6, 15 }, { 13, 15 }, { 2, 14 } },
-        rug_blue   = { { 12, 14 }, { 2, 15 }, { 6, 19 } },
+        counter     = { { 5, 20 }, { 4, 20 }, { 10, 20 } },
+        bar         = { { 10, 20 }, { 11, 20 }, { 4, 20 } },
+        shelf       = { { 5, 14 }, { 10, 14 }, { 5, 17 }, { 10, 17 }, { 7, 13 }, { 3, 12 }, { 12, 12 }, { 2, 7 } },
+        read_table  = { { 10, 16 }, { 10, 18 }, { 5, 16 }, { 12, 15 }, { 3, 15 } },
+        book_table  = { { 7, 15 }, { 5, 15 }, { 10, 15 }, { 4, 8 } },
+        cabinet     = { { 5, 13 }, { 10, 13 }, { 3, 8 }, { 12, 8 } },
+        sofa        = { { 11, 14 }, { 5, 13 }, { 3, 11 } },
+        rug_red     = { { 4, 15 }, { 5, 18 } },
+        rug_green   = { { 9, 15 }, { 5, 14 } },
+        rug_blue    = { { 6, 15 }, { 10, 14 } },
     }
     local candList = anchors[typeId]
     if candList then
@@ -627,14 +691,8 @@ function Map.FindAutoSpot(layout, zones, typeId, rot)
             if ok then return pt[1], pt[2] end
         end
     end
-    for r = 13, 21 do
-        for c = 1, 16 do
-            local ok = Map.ValidatePlacement(layout, zones, { type = typeId, c = c, r = r, rot = rRot })
-            if ok then return c, r end
-        end
-    end
-    for r = 2, 22 do
-        for c = 0, COLS - 1 do
+    for r = st.r1 - 1, st.r0, -1 do
+        for c = st.c0, st.c1 do
             local ok = Map.ValidatePlacement(layout, zones, { type = typeId, c = c, r = r, rot = rRot })
             if ok then return c, r end
         end
