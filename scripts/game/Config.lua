@@ -129,7 +129,9 @@ Config.FURNITURE = {
     -- 功能拓展
     { id = "bar",        name = "咖啡吧台", category = "func",  sprite = "bar",             w = 3, h = 1, rotatable = false, layer = "floor", baseCost = 120, costStep = 0,   maxCount = 1,  unlockLv = 1, decorScore = 8, desc = "配驻店调饮师，为阅读顾客现磨饮品" },
     { id = "book_table", name = "展书平台", category = "func",  sprite = "book_table",      w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 85,  costStep = 35,  maxCount = 3,  unlockLv = 1, decorScore = 5, desc = "开放式平摊精选台，随书架扩容可摆至 12 本" },
-    { id = "cabinet",    name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "专展孤本 · 不卖不借 · 升客流与打赏" },
+    { id = "cabinet",     name = "典藏展柜", category = "func",  sprite = "display_cabinet", w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 240, costStep = 80,  maxCount = 4,  unlockLv = 1, decorScore = 10, desc = "专展孤本 · 不卖不借 · 升客流与打赏" },
+    { id = "trophy_case", name = "荣誉奖杯柜", category = "func",  sprite = "trophy_case",     w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 180, costStep = 140, maxCount = 2,  unlockLv = 1, decorScore = 12, desc = "陈列赛事金银奖杯，提升全店客流" },
+    { id = "merch_rack",  name = "文创精品架", category = "func",  sprite = "merch_rack",      w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 160, costStep = 120, maxCount = 2,  unlockLv = 1, decorScore = 8,  desc = "陈列售卖游园会赢取的名著文创周边" },
     { id = "sofa",       name = "复古沙发", category = "func",  sprite = "sofa",            w = 2, h = 1, rotatable = false, layer = "floor", baseCost = 75,  costStep = 25,  maxCount = 5,  unlockLv = 1, decorScore = 6, desc = "松软双人读书沙发 · 大幅提升氛围" },
     -- 氛围装饰（地毯与绿植灯具）
     { id = "rug_red",    name = "波斯红毯", category = "decor", sprite = "rug_red",         w = 4, h = 3, rotatable = true,  layer = "rug",   baseCost = 45,  costStep = 15,  maxCount = 4,  unlockLv = 1, decorScore = 8, desc = "铺在地板与家具下方，自由划分心仪角落" },
@@ -337,8 +339,21 @@ Config.DECOR_THEMES = {
       wash = { 240, 168, 90 }, washA = 14, bulb = { 255, 208, 120 }, swatch = { 232, 148, 72 } },
 }
 
-Config.NOTICE_VERSION = 7
+Config.NOTICE_VERSION = 9
 Config.NOTICES = {
+    { ver = 9, title = "V23 外出盛事场馆与读书沙龙", lines = {
+        "1. 盛事外景：三大外出活动专属场馆画卷",
+        "2. 读书沙龙：每6天可自愿举办或略过",
+        "3. 热聊共读：200句读者同桌气泡讨论",
+        "4. 沙龙结业：按藏书与客流赠口碑与金币",
+    } },
+    { ver = 8, title = "V22 5日外出盛事与文创奖杯", lines = {
+        "1. 盛事日程：每5天轮换外出盛事",
+        "2. 书海争锋：答题赢奖杯与奖杯柜",
+        "3. 文创游园会：翻牌赢名著文创周边",
+        "4. 古籍书会：蒙尘鉴宝+书友置换",
+        "5. 昵称榜单：支持TapTap昵称与改名",
+    } },
     { ver = 7, title = "V21 典藏展柜与阅读优化", lines = {
         "1. 典藏展柜：专展孤本，不卖不借",
         "2. 展柜加成：提升客流与读者打赏",

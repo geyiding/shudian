@@ -350,6 +350,10 @@ for _, w in ipairs(widgets) do
             w._layout = { x = 0, y = SH - 72, w = SW, h = 72 }
         elseif p.id == "btnBuild" then
             w._layout = { x = SW - 90, y = SH - 72 - 46, w = 82, h = 34 }
+        elseif p.id == "btnOuting" then
+            w._layout = { x = 8, y = SH - 72 - 46, w = 82, h = 34 }
+        elseif p.id == "btnSalon" then
+            w._layout = { x = 94, y = SH - 72 - 46, w = 70, h = 34 }
         elseif p.id == "btnOpenDay" then
             w._layout = { x = SW - 190, y = SH - 72 - 46, w = 94, h = 34 }
         elseif p.id == "guideBox" then

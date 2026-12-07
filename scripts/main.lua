@@ -65,6 +65,9 @@ function Start()
     World.Init({
         onOpenShelf = function(i) Hud.OpenShelf(i) end,
         onOpenCabinet = function(i) Hud.OpenCabinet(i) end,
+        onOpenTrophy = function(i) Hud.OpenTrophy(i) end,
+        onOpenMerch = function(i) Hud.OpenMerch(i) end,
+        onOpenSalon = function() Hud.OpenSalon() end,
         onOpenOps = function() Hud.OpenUpgrade(4) end,
         onOpenCustomer = function(cust) Hud.OpenCustomer(cust) end,
         onDayEnd = function(report)
@@ -89,6 +92,9 @@ function Start()
             Audio.SyncPrefs(Save.prefs)
             Hud.ResetOverlays()
             World.Reset()
+            Save.ResolveSelfNickname(function(nk)
+                if nk and nk ~= "" then State.SetTapNickname(nk) end
+            end)
             if State.data.dayTime >= Config.DAY_LENGTH then
                 World.phase = "night"
                 World.nightT = 0
@@ -120,6 +126,9 @@ function HandleUpdate(eventType, eventData)
     -- 切后台回来时单帧 dt 可能很大，钳制住
     local dt = math.min(eventData["TimeStep"]:GetFloat(), Config.DT_MAX)
     Hud.Tick(dt)
+    if Hud._v22 and Hud._v22.Outing and Hud._v22.Outing.Tick then
+        Hud._v22.Outing.Tick(dt)
+    end
     World.Update(dt)
     if scene_ then scene_:Tick(dt) end
     Save.Update(dt, not World.paused, World.InFlightBooks)

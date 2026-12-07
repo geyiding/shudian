@@ -82,6 +82,8 @@ Map.layoutItems = {}
 Map.shelves = {}      -- 按 bindId (1..SHELF_CAP) 索引，未摆为 nil
 Map.seats = {}        -- 按 seatIdx (1..SEAT_CAP) 索引，未摆为 nil
 Map.cabinets = {}     -- 按 bindId (1..CABINET_CAP) 索引，未摆为 nil
+Map.trophyCases = {}  -- 按 bindId (1..TROPHY_CASE_COUNT) 索引，未摆为 nil
+Map.merchRacks = {}   -- 按 bindId (1..MERCH_RACK_COUNT) 索引，未摆为 nil
 Map.counter = nil     -- 唯一收银台
 Map.bar = nil         -- 唯一吧台
 Map.sofas = {}
@@ -262,6 +264,8 @@ function Map.ApplyLayout(layout, zones)
     ClearTable(Map.shelves)
     ClearTable(Map.seats)
     ClearTable(Map.cabinets)
+    ClearTable(Map.trophyCases)
+    ClearTable(Map.merchRacks)
     Map.counter = nil
     Map.bar = nil
     ClearArray(Map.sofas)
@@ -312,6 +316,32 @@ function Map.ApplyLayout(layout, zones)
                 elseif item.type == "cabinet" then
                     local bid = item.bindId or 1
                     Map.cabinets[bid] = {
+                        id = bid,
+                        uid = item.uid,
+                        c = item.c,
+                        r = item.r,
+                        w = w,
+                        h = h,
+                        rot = rot,
+                        zone = z,
+                        access = CollectPerimeter(item.c, item.r, w, h, {}, true),
+                    }
+                elseif item.type == "trophy_case" then
+                    local bid = item.bindId or 1
+                    Map.trophyCases[bid] = {
+                        id = bid,
+                        uid = item.uid,
+                        c = item.c,
+                        r = item.r,
+                        w = w,
+                        h = h,
+                        rot = rot,
+                        zone = z,
+                        access = CollectPerimeter(item.c, item.r, w, h, {}, true),
+                    }
+                elseif item.type == "merch_rack" then
+                    local bid = item.bindId or 1
+                    Map.merchRacks[bid] = {
                         id = bid,
                         uid = item.uid,
                         c = item.c,
@@ -553,6 +583,8 @@ local FUNCTIONAL_TYPES = {
     read_table = true,
     bar = true,
     cabinet = true,
+    trophy_case = true,
+    merch_rack = true,
 }
 
 function Map.ValidatePlacement(layout, zones, candidate, ignoreUid)
@@ -679,6 +711,8 @@ function Map.FindAutoSpot(layout, zones, typeId, rot)
         read_table  = { { 10, 16 }, { 10, 18 }, { 5, 16 }, { 12, 15 }, { 3, 15 } },
         book_table  = { { 7, 15 }, { 5, 15 }, { 10, 15 }, { 4, 8 } },
         cabinet     = { { 5, 13 }, { 10, 13 }, { 3, 8 }, { 12, 8 } },
+        trophy_case = { { 10, 11 }, { 4, 11 }, { 12, 11 } },
+        merch_rack  = { { 7, 17 }, { 4, 17 }, { 11, 17 } },
         sofa        = { { 11, 14 }, { 5, 13 }, { 3, 11 } },
         rug_red     = { { 4, 15 }, { 5, 18 } },
         rug_green   = { { 9, 15 }, { 5, 14 } },

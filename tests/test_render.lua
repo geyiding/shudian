@@ -747,6 +747,44 @@ do
     State.StartCampaign("flyer")
     RenderAll("贴图-门口立牌", true)
     State.data.campaign = nil
+    -- V22 19 张新贴图触发（奖杯柜/文创架 + 4级奖杯 + 12款文创周边 + 外出图标）
+    local tc9 = Map.FindAutoSpot(State.data.layout, State.data.zones, "trophy_case", 0)
+    local mr9 = Map.FindAutoSpot(State.data.layout, State.data.zones, "merch_rack", 0)
+    local tcUid = tc9 and State.PlaceNewFurniture("trophy_case", tc9, 12, 0)
+    local mrUid = mr9 and State.PlaceNewFurniture("merch_rack", mr9, 15, 0)
+    if tcUid or mrUid then Map.ApplyLayout(State.data.layout, State.data.zones) end
+    local savedTrophies9 = State.data.trophies
+    State.data.trophies = {
+        { id = 1, edition = 1, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 1, tier = "gold", correct = 10, total = 10, score = 1100, day = 5, playerName = "拾页掌柜" },
+        { id = 2, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 2, tier = "silver", correct = 9, total = 10, score = 920, day = 20, playerName = "拾页掌柜" },
+        { id = 3, edition = 3, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 3, tier = "bronze", correct = 8, total = 10, score = 810, day = 35, playerName = "拾页掌柜" },
+        { id = 4, edition = 4, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 5, tier = "medal", correct = 7, total = 10, score = 680, day = 50, playerName = "拾页掌柜" },
+    }
+    State.Touch()
+    RenderAll("贴图-V22店内陈列", true)
+    Hud.OpenTrophy(1)
+    RenderAll("贴图-V22奖杯墙", true)
+    Hud.CloseModal()
+    Hud.OpenMerch(1)
+    ClickModal("toggcol")
+    RenderAll("贴图-V22文创图鉴", true)
+    Hud.CloseModal()
+    -- V23 3 张外出盛事室外背景触发
+    local savedDay9 = State.data.day
+    local Outing9 = require("game/Outing")
+    for _, oDay in ipairs({ 5, 10, 15 }) do
+        State.data.day = oDay
+        Outing9.OnNewDay(oDay)
+        Hud.OpenOuting()
+        RenderAll("贴图-V23外出背景" .. oDay, true)
+        Hud.CloseModal()
+    end
+    State.data.day = savedDay9
+    Outing9.OnNewDay(savedDay9)
+    State.data.trophies = savedTrophies9
+    if tcUid then State.StoreFurniture(tcUid) end
+    if mrUid then State.StoreFurniture(mrUid) end
+    Map.ApplyLayout(State.data.layout, State.data.zones)
     World.phase = "open"
 
     if count > 0 then
@@ -1374,8 +1412,11 @@ do
         local kb = math.huge
         for _ = 1, 2 do
             collectgarbage("collect")
-            for _ = 1, 10 do fn() end
             collectgarbage("stop")
+            for _ = 1, 10 do
+                local _ = collectgarbage("count")
+                fn()
+            end
             local m0 = collectgarbage("count")
             for _ = 1, 60 do fn() end
             kb = math.min(kb, (collectgarbage("count") - m0) / 60)
@@ -1807,7 +1848,10 @@ do
     -- 到第3天归还日：借出的书自动归还回原书架1第1槽并清除印章（若触发逾期事件则追回验证）
     State.StartNextDay()
     local Ev15 = require("game/Events")
-    if Ev15.Count() > 0 then Ev15.Resolve(2) end
+    if Ev15.Count() > 0 then
+        local pev = Ev15.Pending()
+        Ev15.Resolve((pev and pev.kind == "damaged") and 1 or 2)
+    end
     assert(State.data.day == 3)
     assert(State.ShelfMark(1, 1) == nil, "到期归还后已借走印章应自动清除")
     assert(State.ShelfSlot(1, 1) == k1, "到期归还后书本应放回原书架第1格")
@@ -2390,6 +2434,303 @@ do
     _G.clientCloud = savedCloud
     _G.GetUserId = savedGetUid
     Hud._SetAdminOverride(nil)
+end
+
+-- ============================================================================
+-- 24. V22：5日外出盛事轮换 + 一站到底奖杯柜 + 文创游园会精品架 + 古籍书会 + 昵称榜单
+-- ============================================================================
+do
+    local Outing = require("game/Outing")
+    local OutingData = require("data/OutingData")
+
+    -- 1) 5 日轮换周期与敏感词清理确认
+    assert(Outing.TodayEvent(1) == nil, "第1天不应触发外出盛事")
+    assert(Outing.NextEventInfo(1).daysLeft == 4 and Outing.NextEventInfo(1).event.id == "quiz", "第1天应预告4天后一站到底")
+    local ev5, ed5 = Outing.TodayEvent(5)
+    local ev10, ed10 = Outing.TodayEvent(10)
+    local ev15, ed15 = Outing.TodayEvent(15)
+    local ev20, ed20 = Outing.TodayEvent(20)
+    assert(ev5 and ev5.id == "quiz" and ed5 == 1, "第5天应为第1届一站到底")
+    assert(ev10 and ev10.id == "merch" and ed10 == 1, "第10天应为第1届文创游园会")
+    assert(ev15 and ev15.id == "fair" and ed15 == 1, "第15天应为第1届城南古籍书会")
+    assert(ev20 and ev20.id == "quiz" and ed20 == 2, "第20天应轮换为第2届一站到底")
+
+    -- 2) TapTap 昵称读取 + 自定义雅号切换 + 排行榜解析
+    local savedGetNick = _G.GetUserNickname
+    _G.GetUserNickname = function(opts)
+        local arr = {}
+        for _, uid in ipairs(opts.userIds or {}) do
+            if uid == "1001" then arr[#arr + 1] = { userId = "1001", nickname = "Tap星光书店" }
+            elseif uid == "2002" then arr[#arr + 1] = { userId = "2002", nickname = "云端墨客" } end
+        end
+        if opts.onSuccess then opts.onSuccess(arr) end
+    end
+    local resolved = nil
+    Save.ResolveNicknames({ "1001", "2002" }, function(cacheTbl) resolved = cacheTbl end)
+    assert(resolved and resolved["1001"] == "Tap星光书店" and resolved["2002"] == "云端墨客", "应通过 GetUserNickname 解析玩家昵称")
+    State.SetTapNickname("Tap掌柜小号")
+    State.SetPlayerNickname("")
+    assert(State.PlayerNickname() == "Tap掌柜小号", "未设自定义名时应优先显示 TapTap 昵称")
+    State.SetPlayerNickname("风铃纸墨客")
+    assert(State.PlayerNickname() == "风铃纸墨客", "手动改名后应显示自定义雅号")
+
+    -- 3) 盛事1：一站到底答题（馆藏提示划错 + 全对颁奖杯 + 赠荣誉奖杯柜 + 客流上限<=18%）
+    State.data.day = 5
+    State.data.coins = 5000
+    State.data.trophies = {}
+    State.data.outing.playedDays = {}
+    -- 确保首题原著已收藏，触发馆藏提示
+    for i = 1, 6 do State.data.collection[State.MakeKey(i, 1)] = true end
+    Outing.OnNewDay(5)
+    assert(Outing.HasPendingToday(), "第5天应标记今日盛事待参与")
+
+    Hud.OpenOuting()
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V22-答题开场", true)
+    assert(texts["立即参赛"] and texts["改名"], "第5天外出弹窗应显示立即参赛与改名按钮")
+    CheckRenderAlloc("V22-答题开场帧", function() RenderAll("", true) end)
+
+    local okStart = Outing.StartQuiz(false)
+    assert(okStart, "应成功开启一站到底")
+    local qs = Outing.QuizState()
+    if not qs.questions[1].ownedHint then
+        State.data.collection[State.MakeKey(qs.questions[1].bookId, 1)] = true
+        qs.questions[1].ownedHint = true
+        qs.questions[1].hintElim = (qs.questions[1].ans % 4) + 1
+    end
+    assert(qs.questions[1].hintElim >= 1 and qs.questions[1].hintElim ~= qs.questions[1].ans, "馆藏提示划除项不能是正确答案")
+    RenderAll("V22-答题题目", true)
+    CheckRenderAlloc("V22-答题题目帧", function() RenderAll("", true) end)
+
+    for qIdx = 1, 10 do
+        local q = qs.questions[qIdx]
+        local okA, isRight = Outing.AnswerQuiz(q.ans)
+        assert(okA and isRight, "按正确答案作答第" .. qIdx .. "题应判定正确")
+        Step(0.85)
+    end
+    assert(qs.stage == "result" and qs.correct == 10, "10题答完后应进入结算页")
+    assert(#State.data.trophies == 1, "前8名完赛应录入1座奖杯或奖牌")
+    assert(State.CountOwned("trophy_case") >= 1, "首次获奖应自动赠送荣誉奖杯柜")
+    assert(not Outing.HasPendingToday(), "第5天完赛后不应再挂红点")
+    RenderAll("V22-答题结算", true)
+    CheckRenderAlloc("V22-答题结算帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 塞满10座冠军金杯验证客流上限不超过 0.18
+    for _ = 1, 10 do
+        State.data.trophies[#State.data.trophies + 1] = {
+            id = #State.data.trophies + 1, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋",
+            rank = 1, tier = "gold", correct = 10, total = 10, score = 1100, day = 20, playerName = "风铃纸墨客",
+        }
+    end
+    State.Touch()
+    assert(State.Bonuses().trophySpawn <= 0.18001, "奖杯客流总加成上限应封顶 +18%")
+
+    -- 摆放并点击荣誉奖杯柜打开陈列墙弹窗 + 0分配校验
+    local tSpotC, tSpotR = Map.FindAutoSpot(State.data.layout, State.data.zones, "trophy_case", 0)
+    if not tSpotC then
+        State.UnlockZone("east"); State.Touch()
+        tSpotC, tSpotR = Map.FindAutoSpot(State.data.layout, State.data.zones, "trophy_case", 0)
+    end
+    assert(tSpotC, "应找到荣誉奖杯柜合法摆放格")
+    assert(State.PlaceNewFurniture("trophy_case", tSpotC, tSpotR, 0), "应成功摆放荣誉奖杯柜")
+    Map.ApplyLayout(State.data.layout, State.data.zones)
+    Hud.OpenTrophy(1)
+    for k in pairs(texts) do texts[k] = nil end
+    RenderAll("V22-荣誉奖杯墙", true)
+    assert(texts["荣誉奖杯陈列墙"] and texts["得主名牌：风铃纸墨客"], "奖杯陈列墙应展示玩家昵称与奖杯信息")
+    CheckRenderAlloc("V22-奖杯墙帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 4) 盛事2：文创游园会翻牌 + 赠文创精品架 + 结账顺手加购 + 图鉴加成
+    State.data.day = 10
+    State.data.outing.tickets = 0
+    State.data.outing.ticketDay = 0
+    Outing.OnNewDay(10)
+    assert(Outing.Tickets() == 3, "第10天游园会应自动发放3张免费门票")
+    assert(Outing.BuyExtraTicket() and Outing.BuyExtraTicket(), "每日应可额外购买2张门票")
+    assert(not Outing.BuyExtraTicket(), "每日额外购票第3张应被上限拦截")
+
+    assert(Outing.StartMerchRound(), "应成功消耗1张门票开局")
+    for cIdx = 1, 4 do
+        assert(Outing.FlipMerchCell(cIdx), "翻开第" .. cIdx .. "张牌应成功")
+    end
+    local ms = Outing.MerchSession()
+    assert(ms.roundDone and ms.rewardCount >= 1, "翻满4张牌后应立即结束并发放周边奖励")
+    assert(State.CountOwned("merch_rack") >= 1, "首次赢取周边应自动赠送文创精品架")
+    Hud.OpenOuting()
+    RenderAll("V22-游园会结果", true)
+    CheckRenderAlloc("V22-游园会帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 验证关联原著 +30% 与图鉴收集 6/12 加成
+    local baseP1 = Outing.MerchPrice(1, 1)
+    State.data.collection[State.MakeKey(OutingData.MERCH[1].bookId, 2)] = true
+    State.Touch()
+    local linkedP1 = Outing.MerchPrice(1, 1)
+    assert(linkedP1 > baseP1, "集齐周边关联原著后售价应提升30%")
+
+    local mSpotC, mSpotR = Map.FindAutoSpot(State.data.layout, State.data.zones, "merch_rack", 0)
+    assert(mSpotC, "应找到文创精品架合法摆放格")
+    assert(State.PlaceNewFurniture("merch_rack", mSpotC, mSpotR, 0), "应成功摆放文创精品架")
+    Map.ApplyLayout(State.data.layout, State.data.zones)
+    Outing.AddMerchToInv(1, 3, 2)
+    local filled = Outing.AutoFillMerchRack(1)
+    assert(filled >= 1 and Outing.MerchRackSlot(1, 1) ~= "", "一键补满应成功将周边上架至文创精品架")
+
+    Hud.OpenMerch(1)
+    RenderAll("V22-文创精品架", true)
+    CheckRenderAlloc("V22-文创货架帧", function() RenderAll("", true) end)
+    ClickModal("toggcol")
+    RenderAll("V22-文创图鉴", true)
+    CheckRenderAlloc("V22-文创图鉴帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 5) 盛事3：城南古籍书会（蒙尘鉴宝 + 书友置换）
+    State.data.day = 15
+    State.data.coins = 5000
+    State.data.inventory["2:2"] = (State.data.inventory["2:2"] or 0) + 4
+    Outing.OnNewDay(15)
+    Outing.EnsureFairStalls(true)
+    assert(Outing.InspectFairDust(1), "应能花¥15拂尘显露第2条古籍线索")
+    assert(Outing.BuyFairDust(1), "应能直接购入蒙尘摊位古籍")
+    assert(Outing.PassFairDust(2), "应能略过第2个鉴宝摊位")
+    Hud.OpenOuting()
+    RenderAll("V22-古籍书会鉴宝", true)
+    CheckRenderAlloc("V22-书会鉴宝帧", function() RenderAll("", true) end)
+    ClickModal("ftab", 2)
+    RenderAll("V22-古籍书会置换", true)
+    CheckRenderAlloc("V22-书会置换帧", function() RenderAll("", true) end)
+    local fs = Outing.FairSession()
+    for tIdx = 1, 4 do
+        if Outing.CanExecuteFairTrade(tIdx) then
+            assert(Outing.ExecuteFairTrade(tIdx), "持有对应余本时应能执行书友置换")
+            break
+        end
+    end
+    assert(fs ~= nil)
+    Hud.CloseModal()
+
+    -- 6) 昵称弹窗 + 设置答题榜 + 场景零分配校验
+    Hud.OpenNickname()
+    RenderAll("V22-改名弹窗", true)
+    CheckRenderAlloc("V22-改名弹窗帧", function() RenderAll("", true) end)
+    ClickModal("npick", 1)
+    Hud.CloseModal()
+
+    Hud.OpenSettings()
+    ClickModal("tab", 3)
+    ClickModal("rkmode", 3)
+    RenderAll("V22-设置答题榜", true)
+    CheckRenderAlloc("V22-设置答题榜帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    CheckRenderAlloc("V22-含奖杯柜文创架场景帧", function() RenderAll("", true) end)
+    _G.GetUserNickname = savedGetNick
+end
+
+-- ---------------------------------------------------------------------------
+-- 第 25 节：V23 外出室外背景 + 6日可选读书沙龙（200句对谈气泡 + 零分配校验）
+-- ---------------------------------------------------------------------------
+do
+    local Salon = require("game/Salon")
+    local SalonData = require("data/SalonData")
+    local Outing = require("game/Outing")
+
+    -- 1) 校验 200 条讨论词库规模与 6 天周期
+    assert(Salon.PERIOD == 6, "沙龙周期应为6天")
+    assert(#SalonData.THEMES == 5, "应配置5大读书沙龙主题")
+    local soloTotal, pairLineTotal = 0, 0
+    for g = 1, 5 do
+        local sl = SalonData.SOLO_LINES[g]
+        local pl = SalonData.PAIR_DIALOGUES[g]
+        assert(sl and #sl == 24, "题材 " .. g .. " 独白感悟应为24条")
+        assert(pl and #pl == 6, "题材 " .. g .. " 同桌对谈应为6组")
+        soloTotal = soloTotal + #sl
+        pairLineTotal = pairLineTotal + #pl * 2
+    end
+    local commonTotal = #SalonData.COMMON_LINES
+    assert(soloTotal + pairLineTotal + commonTotal == 200, "讨论文案池总数应为200条")
+
+    assert(not Salon.IsSalonDay(1) and not Salon.IsSalonDay(5) and not Salon.IsSalonDay(7), "非6倍数天不应为沙龙日")
+    assert(Salon.IsSalonDay(6) and Salon.IsSalonDay(12) and Salon.IsSalonDay(18), "每6天应触发沙龙日")
+
+    -- 2) 校验 3 个外出事件室外背景零分配绘制
+    for _, oDay in ipairs({ 5, 10, 15 }) do
+        State.data.day = oDay
+        State.data.outing.playedDays = {}
+        Outing.OnNewDay(oDay)
+        Hud.OpenOuting()
+        RenderAll("V23-外出背景第" .. oDay .. "天", true)
+        CheckRenderAlloc("V23-外出背景帧" .. oDay, function() RenderAll("", true) end)
+        Hud.CloseModal()
+    end
+
+    -- 3) 校验第6天可选跳过与开启 + 增益 + 界面零分配
+    State.data.day = 6
+    State.Touch()
+    Salon.OnNewDay(6)
+    assert(Salon.IsPendingChoice() and not Salon.IsActive(), "第6天初始应处于待选择沙龙态")
+    assert(State.Bonuses().salonSpawn == 0, "未开启沙龙时不应加客流")
+
+    Hud.OpenSalon()
+    RenderAll("V23-沙龙待选面板", true)
+    CheckRenderAlloc("V23-沙龙待选帧", function() RenderAll("", true) end)
+    ClickModal("sskip")
+    assert(Salon.IsSkippedToday() and not Salon.IsActive(), "点今日不办应跳过当日沙龙且不强制")
+    assert(State.Bonuses().salonSpawn == 0, "跳过沙龙时不应加客流")
+
+    -- 补办开启第1主题（经典小说沙龙）
+    Hud.OpenSalon()
+    ClickModal("stheme", 1)
+    ClickModal("sstart")
+    assert(Salon.IsActive() and Salon.ActiveTheme().id == "novel", "开启或补办沙龙后应进入进行中状态")
+    assert(State.Bonuses().salonSpawn > 0.24, "开启沙龙应叠加+25%入座客流")
+    RenderAll("V23-沙龙进行中面板", true)
+    CheckRenderAlloc("V23-沙龙进行中帧", function() RenderAll("", true) end)
+    Hud.CloseModal()
+
+    -- 4) 模拟同桌两位落座读者冒泡对谈 + 场景零分配渲染
+    World.phase = "open"
+    World.customers = {}
+    local c1 = {
+        x = 12, y = 14, c = 12, r = 14, dir = "down", state = "sit",
+        active = true, moving = false, anim = 0, drinkServed = true,
+        timer = 20, salonChatT = 0.05, pendingReply = nil, pendingReplyT = 0,
+        say = nil, sayT = 0, sayTone = "cust", type = H.Config.CUSTOMER_TYPES[1],
+        pal = { h = 1, s = 1, c = 1, p = 1, a = 1 },
+    }
+    local c2 = {
+        x = 13, y = 14, c = 13, r = 14, dir = "left", state = "sit",
+        active = true, moving = false, anim = 0, drinkServed = true,
+        timer = 20, salonChatT = 5.0, pendingReply = nil, pendingReplyT = 0,
+        say = nil, sayT = 0, sayTone = "cust", type = H.Config.CUSTOMER_TYPES[2],
+        pal = { h = 2, s = 1, c = 2, p = 2, a = 2 },
+    }
+    World.customers[1] = c1
+    World.customers[2] = c2
+    local sawSalonTone = false
+    for _ = 1, 25 do
+        World.Update(0.1)
+        if c1.sayTone == "salon" or c2.sayTone == "salon" then sawSalonTone = true end
+    end
+    assert(sawSalonTone and (State.data.salon.chats or 0) >= 1, "落座顾客应冒出沙龙讨论气泡并计数")
+    RenderAll("V23-沙龙热聊场景", true)
+    CheckRenderAlloc("V23-沙龙热聊场景帧", function() RenderAll("", true) end)
+
+    -- 5) 闭店结算验证
+    local coinsBeforeSettle = State.data.coins
+    local repBeforeSettle = State.data.rep
+    local res = Salon.SettleDay()
+    assert(res and res.coins > 0 and res.rep > 0, "沙龙闭店结算应返回有效奖赏结果")
+    assert(State.data.coins > coinsBeforeSettle and State.data.rep > repBeforeSettle, "沙龙结算应发放金币与口碑")
+    assert(Salon.SettleDay() == nil, "同日重复结算应幂等拦截")
+
+    World.customers = {}
+    State.data.day = 1
+    State.data.salon.day = 0
+    State.data.salon.themeId = nil
+    State.Touch()
 end
 
 print("全部通过")

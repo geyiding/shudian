@@ -11,6 +11,8 @@
 local UI = require("urhox-libs/UI")
 local Config = require("game/Config")
 local State = require("game/State")
+local Outing = require("game/Outing")
+local Salon = require("game/Salon")
 local Map = require("game/Map")
 local World = require("game/World")
 local Pix = require("render/Pix")
@@ -153,6 +155,9 @@ local SAY_TXT_STAFF  = { 30, 88, 46 }
 local SAY_BG_PLAYER  = { 255, 242, 204 }
 local SAY_BD_PLAYER  = { 176, 114, 32 }
 local SAY_TXT_PLAYER = { 104, 58, 14 }
+local SAY_BG_SALON   = { 255, 248, 224 }
+local SAY_BD_SALON   = { 196, 138, 44 }
+local SAY_TXT_SALON  = { 114, 62, 16 }
 local OPT_SAY        = { bold = true, alpha = 255 }
 local OPT_SAY_FADE   = { bold = true, alpha = 155 }
 local SAY_W          = {}
@@ -523,14 +528,21 @@ function SceneView:HandleTap(x, y)
         end
     end
     if World.TapServiceAt and World.TapServiceAt(wx, wy) then return end
-    if State.ActiveCampaign and State.ActiveCampaign() and wx >= 91 and wx <= 107 and wy >= 195 and wy <= 216 then
-        if World.cb and World.cb.onOpenOps then World.cb.onOpenOps() end
+    if (State.ActiveCampaign and State.ActiveCampaign() or Salon.IsActive()) and wx >= 91 and wx <= 107 and wy >= 195 and wy <= 216 then
+        if Salon.IsActive() and World.cb and World.cb.onOpenSalon then
+            World.cb.onOpenSalon()
+        elseif World.cb and World.cb.onOpenOps then
+            World.cb.onOpenOps()
+        end
         return
     end
     local c, r = floor(wx / 8), floor(wy / 8)
     local fy = wy / 8 - r
     local kBelow = Map.Kind(c, r + 1)
-    if (kBelow == "shelf" or kBelow == "cabinet" or kBelow == "counter" or kBelow == "bar") and fy > 0.35 then r = r + 1 end
+    if (kBelow == "shelf" or kBelow == "cabinet" or kBelow == "trophy_case" or kBelow == "merch_rack"
+        or kBelow == "counter" or kBelow == "bar") and fy > 0.35 then
+        r = r + 1
+    end
     if r < 0 then r = 0 end
     World.Tap(c, r)
 end
@@ -841,16 +853,19 @@ function SceneView:DrawFrontWall()
     Hp(142 + swing, 378, 5, 4, C.ink)
     Hp(143 + swing, 379, 3, 2, C.gold)
 
-    -- 门口活动立牌（开启任意推广活动时自动立于店门右侧石板路开阔处）
+    -- 门口活动立牌（开启推广活动或主题读书沙龙时自动立于店门右侧石板路开阔处）
     local camp = State.ActiveCampaign and State.ActiveCampaign()
-    if camp then
+    local salonTh = Salon.ActiveTheme()
+    if camp or salonTh then
         ContactShadow(93.0, 211.0, 12.2, 2.8, 74)
         if not DrawSpriteBox("promo_stand", 92.5, 197.5, 13.0, 16.2) then
             W(93.0, 198.5, 11.5, 13.5, COL_STAND_FRAME)
             W(94.0, 199.5, 9.5, 10.5, COL_STAND_SLATE)
         end
-        Pix.UiText(nv, OX + 99.4 * Z, OY + 202.2 * Z, camp.short or "特惠", 5.0, C.cream, "center", OPT_STANDEE)
-        Pix.UiText(nv, OX + 99.4 * Z, OY + 205.2 * Z, camp.badge or "+30%", 5.6, C.goldHi, "center", OPT_STANDEE)
+        local sTop = salonTh and salonTh.short or (camp and camp.short) or "特惠"
+        local sBot = salonTh and "沙龙热聊" or (camp and camp.badge) or "+30%"
+        Pix.UiText(nv, OX + 99.4 * Z, OY + 202.2 * Z, sTop, 5.0, C.cream, "center", OPT_STANDEE)
+        Pix.UiText(nv, OX + 99.4 * Z, OY + 205.2 * Z, sBot, 5.6, C.goldHi, "center", OPT_STANDEE)
     end
 end
 
@@ -1001,6 +1016,72 @@ function SceneView:DrawCabinetItem(it)
     end
     if hasRare and floor(self.t * 3 + i) % 3 == 0 then
         W(x0 + 7.5 + (floor(self.t * 2 + i) % 3) * 1.5, sy + 5.5, 1, 1, C.goldHi)
+    end
+end
+
+local TROPHY_COL_MAP = {
+    gold = C.gold,
+    silver = C.glass,
+    bronze = C.amberDk,
+    medal = C.teal,
+}
+local MERCH_QUAL_COL = { C.cream, C.blue, C.gold }
+
+function SceneView:DrawTrophyCaseItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    ContactShadow(x0, y0 + it.h * 8 - 2.5, it.w * 8, 3.5, 72)
+    local sy = y0 + it.h * 8 - 21
+    if not DrawSpriteBox("trophy_case", x0, sy, it.w * 8, 21) then
+        W(x0, y0 - 10, it.w * 8, 18, C.ink)
+        W(x0 + 1, y0 - 9, it.w * 8 - 2, 10, CAB_GLASS, 190)
+        W(x0 + 1, y0 + 1, it.w * 8 - 2, 6, C.wood3)
+    end
+    local list = Outing.Trophies()
+    local total = list and #list or 0
+    if total > 0 then
+        local bid = it.bindId or 1
+        local pulse = floor(self.t * 3 + bid) % 4
+        if pulse == 0 then
+            W(x0 + 4.5, sy + 5.2, 1, 1, C.goldHi)
+        elseif pulse == 2 then
+            W(x0 + 10.5, sy + 8.4, 1, 1, C.goldHi)
+        end
+    end
+end
+
+function SceneView:DrawMerchRackItem(it)
+    local x0, y0 = it.c * 8, it.r * 8
+    ContactShadow(x0, y0 + it.h * 8 - 2.5, it.w * 8, 3.5, 72)
+    local sy = y0 + it.h * 8 - 21
+    if not DrawSpriteBox("merch_rack", x0, sy, it.w * 8, 21) then
+        W(x0, y0 - 10, it.w * 8, 18, C.ink)
+        W(x0 + 1, y0 - 9, it.w * 8 - 2, 16, C.wood3)
+    end
+    local bid = it.bindId or 1
+    local d = State.data
+    local rack = d and d.merchRacks and d.merchRacks[bid]
+    if rack then
+        for s = 1, State.MERCH_RACK_SLOTS do
+            local mk = rack[s]
+            if mk and mk ~= "" then
+                local mid, q = Outing.ParseMerchKey(mk)
+                local def = mid and Outing.MerchInfo(mid, q)
+                local col = (s - 1) % 3
+                local row = (s <= 3) and 0 or 1
+                -- 摆在条纹雨篷下方两层木架上，小巧不遮雨篷
+                local bx = (x0 + 3.4 + col * 3.5) * 2
+                local by = (sy + 9.2 + row * 3.4) * 2
+                local mc = MERCH_QUAL_COL[q or 1] or C.cream
+                local lc = C.amber
+                if def and def.bookId and Config.TITLES[def.bookId] then
+                    local g = Config.GENRES[Config.TITLES[def.bookId].genre]
+                    if g then lc = g.color end
+                end
+                Hp(bx, by, 4, 4, C.ink, 175)
+                Hp(bx + 1, by + 1, 2, 2, mc)
+                Hp(bx + 1, by + 1, 2, 1, lc)
+            end
+        end
     end
 end
 
@@ -1278,6 +1359,8 @@ function SceneView:DrawSpeech(a, hasBubble, l)
         bg, bd, tc = SAY_BG_WARN, SAY_BD_WARN, SAY_TXT_WARN
     elseif tone == "angry" then
         bg, bd, tc = SAY_BG_ANGRY, SAY_BD_ANGRY, SAY_TXT_ANGRY
+    elseif tone == "salon" then
+        bg, bd, tc = SAY_BG_SALON, SAY_BD_SALON, SAY_TXT_SALON
     end
 
     local tw = SAY_W[a.say]
@@ -1367,7 +1450,7 @@ function SceneView:DrawBuildOverlay()
 
         if def then
             local spName = (def.spriteV and (b.placingRot % 2 == 1)) and def.spriteV or def.sprite
-            local sh = max(gh * 8, 12)
+            local sh = (def.id == "cabinet" or def.id == "trophy_case" or def.id == "merch_rack") and 21 or max(gh * 8, 12)
             DrawSpriteBox(spName, gx, gy + gh * 8 - sh, gw * 8, sh, false, 0.72)
         end
 
@@ -1581,6 +1664,10 @@ function SceneView:Render(nvg)
                 self:DrawShelfItem(it)
             elseif it.type == "cabinet" then
                 self:DrawCabinetItem(it)
+            elseif it.type == "trophy_case" then
+                self:DrawTrophyCaseItem(it)
+            elseif it.type == "merch_rack" then
+                self:DrawMerchRackItem(it)
             elseif it.type == "read_table" then
                 self:DrawReadTableItem(it)
             elseif it.type == "counter" then

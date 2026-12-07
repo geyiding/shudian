@@ -33,6 +33,102 @@ local OpsModal = require("ui/OpsModal")
 local EventModal = require("ui/EventModal")
 
 local Hud = {}
+Hud._v22 = {
+    Outing = require("game/Outing"),
+    OutingData = require("data/OutingData"),
+    OutingM = require("ui/OutingModal"),
+    TrophyM = require("ui/TrophyModal"),
+    MerchM = require("ui/MerchModal"),
+    Salon = require("game/Salon"),
+    SalonData = require("data/SalonData"),
+    SalonM = require("ui/SalonModal"),
+    OUTING_BG = { quiz = "bg_outing_quiz", merch = "bg_outing_merch", fair = "bg_outing_fair" },
+    btnOuting = nil,
+    btnSalon = nil,
+    lastSalonBtnVis = nil,
+    nickVer = -1,
+    nickName = "",
+    nickLine = "掌柜昵称：拾页掌柜",
+    tapRaw = "",
+    tapSyncLine = "可点选下方书香雅号",
+    outingVer = -1,
+    outingDay = -1,
+    outingSub = "4天后",
+    outingRed = false,
+    salonVer = -1,
+    salonDay = -1,
+    salonSub = "可选",
+    salonStyle = "green",
+    salonRed = false,
+    CD_SUBS = { [0] = "今日盛事", [1] = "1天后", [2] = "2天后", [3] = "3天后", [4] = "4天后", [5] = "5天后" },
+}
+function Hud._v22.GetNickLine()
+    local ver = State.version
+    local nk = State.PlayerNickname()
+    if Hud._v22.nickVer ~= ver or Hud._v22.nickName ~= nk then
+        Hud._v22.nickVer = ver
+        Hud._v22.nickName = nk
+        Hud._v22.nickLine = "掌柜：" .. nk
+    end
+    return Hud._v22.nickLine
+end
+function Hud._v22.GetTapSyncLine()
+    local tapNk = Save.tapNickname or ""
+    if Hud._v22.tapRaw ~= tapNk then
+        Hud._v22.tapRaw = tapNk
+        Hud._v22.tapSyncLine = (tapNk ~= "") and ("已同步 Tap 昵称：" .. tapNk) or "可点选下方书香雅号"
+    end
+    return Hud._v22.tapSyncLine, (tapNk ~= "")
+end
+function Hud._v22.SyncOutingBadge()
+    local d = State.data
+    local day = d and d.day or 1
+    local ver = State.version
+    if Hud._v22.outingVer == ver and Hud._v22.outingDay == day then return end
+    Hud._v22.outingVer = ver
+    Hud._v22.outingDay = day
+    local info = Hud._v22.Outing.NextEventInfo(day)
+    local cd = info and info.daysLeft or 0
+    if cd < 0 then cd = 0 elseif cd > 5 then cd = 5 end
+    Hud._v22.outingSub = Hud._v22.CD_SUBS[cd] or "盛事"
+    Hud._v22.outingRed = Hud._v22.Outing.HasPendingToday()
+end
+function Hud._v22.SyncSalonBadge()
+    local d = State.data
+    local day = d and d.day or 1
+    local ver = State.version
+    if Hud._v22.salonVer == ver and Hud._v22.salonDay == day then return end
+    Hud._v22.salonVer = ver
+    Hud._v22.salonDay = day
+    local sl = Hud._v22.Salon
+    if sl.IsActive() then
+        Hud._v22.salonSub = "热聊中"
+        Hud._v22.salonStyle = "primary"
+        Hud._v22.salonRed = false
+    elseif sl.IsSkippedToday() then
+        Hud._v22.salonSub = "可补办"
+        Hud._v22.salonStyle = "cream"
+        Hud._v22.salonRed = false
+    elseif sl.IsPendingChoice() then
+        Hud._v22.salonSub = "可选办"
+        Hud._v22.salonStyle = "green"
+        Hud._v22.salonRed = true
+    else
+        Hud._v22.salonSub = "每6天"
+        Hud._v22.salonStyle = "cream"
+        Hud._v22.salonRed = false
+    end
+end
+function Hud._v22.SyncSalonVisibility(buildActive, curModal, boxFx, showcase)
+    local b = Hud._v22.btnSalon
+    if not b then return end
+    local show = (not buildActive) and Hud._v22.Salon.IsSalonDay()
+        and not (boxFx and boxFx:IsActive()) and not (showcase and showcase:IsActive())
+    if show ~= Hud._v22.lastSalonBtnVis then
+        Hud._v22.lastSalonBtnVis = show
+        if show then b:Show() else b:Hide() end
+    end
+end
 local TC = Theme.C
 local C = Pix.C
 local floor, max, min, sin, cos, pi = math.floor, math.max, math.min, math.sin, math.cos, math.pi
@@ -394,6 +490,23 @@ function Modal:Render(nvg)
     modalAlpha = cur.fullScreen and 1 or u
     local p = Panels[cur.kind]
     if p then
+        if cur.kind == "outing" then
+            local ot = Hud._v22.Outing
+            local ev = ot.TodayEvent() or (ot.NextEventInfo() and ot.NextEventInfo().event)
+            local bgName = ev and Hud._v22.OUTING_BG[ev.id]
+            if bgName then
+                local meta = Art.Meta(bgName)
+                if meta and meta.w > 0 and meta.h > 0 then
+                    nvgSave(nvg)
+                    nvgScissor(nvg, l.x, l.y, l.w, l.h)
+                    local scBg = max(l.w / meta.w, l.h / meta.h)
+                    local bw, bh = meta.w * scBg, meta.h * scBg
+                    local bx, by = l.x + (l.w - bw) * 0.5, l.y + (l.h - bh) * 0.5
+                    Art.Draw(nvg, bgName, bx, by, bw, bh, u)
+                    nvgRestore(nvg)
+                end
+            end
+        end
         if cur.fullScreen then
             p.draw(self, nvg, l)
         else
@@ -806,6 +919,11 @@ local function EnsureMallHooks()
             save = function() SaveNow(false) end,
             close = function() Close() end,
             openReader = function(k) Hud.OpenReader(k) end,
+            openOuting = function() Hud.OpenOuting() end,
+            openTrophy = function(i) Hud.OpenTrophy(i) end,
+            openMerch = function(i) Hud.OpenMerch(i) end,
+            openSalon = function() Hud.OpenSalon() end,
+            openNickname = function() Hud.OpenNickname() end,
         }
     end
     return mallHooks
@@ -855,6 +973,104 @@ end
 
 function Panels.mall.click(kind, idx)
     MallModal.Click(kind, idx, cur, EnsureMallHooks())
+end
+
+Panels.outing = {}
+function Hud.OpenOuting()
+    Open({ kind = "outing", closable = true })
+end
+function Panels.outing.draw(w, nvg, l)
+    Hud._v22.OutingM.Draw(w, nvg, l, cur, modalAlpha, Frame, Inset, Btn, AddHit)
+end
+function Panels.outing.click(kind, idx)
+    Hud._v22.OutingM.Click(kind, idx, cur, EnsureMallHooks())
+end
+
+Panels.salon = {}
+function Hud.OpenSalon()
+    Open({ kind = "salon", closable = true, sel = Hud._v22.Salon.BestGenreId() })
+end
+function Panels.salon.draw(w, nvg, l)
+    Hud._v22.SalonM.Draw(w, nvg, l, cur, modalAlpha, Frame, Inset, Btn, AddHit)
+end
+function Panels.salon.click(kind, idx)
+    Hud._v22.SalonM.Click(kind, idx, cur, EnsureMallHooks())
+end
+
+Panels.trophy = {}
+function Hud.OpenTrophy(i)
+    Open({ kind = "trophy", closable = true, trophyCase = i or 1, sel = 1, page = 1 })
+end
+function Panels.trophy.draw(w, nvg, l)
+    Hud._v22.TrophyM.Draw(w, nvg, l, cur, modalAlpha, Frame, Inset, Btn, AddHit)
+end
+function Panels.trophy.click(kind, idx)
+    Hud._v22.TrophyM.Click(kind, idx, cur, EnsureMallHooks())
+end
+
+Panels.merch = {}
+function Hud.OpenMerch(i)
+    Open({ kind = "merch", closable = true, merchRack = i or 1, sel = 1, invPage = 1, colMode = false })
+end
+function Panels.merch.draw(w, nvg, l)
+    Hud._v22.MerchM.Draw(w, nvg, l, cur, modalAlpha, Frame, Inset, Btn, AddHit)
+end
+function Panels.merch.click(kind, idx)
+    Hud._v22.MerchM.Click(kind, idx, cur, EnsureMallHooks())
+end
+
+Panels.nickname = {}
+function Hud.OpenNickname()
+    Open({ kind = "nickname", closable = true })
+end
+function Panels.nickname.draw(w, nvg, l)
+    local ph = 392
+    local px, py, pw = Frame(w, nvg, l, ph, "店名与参赛昵称", true)
+    Inset(nvg, px + 12, py + 34, pw - 24, 58)
+    Pix.UiText(nvg, px + 22, py + 44, Hud._v22.GetNickLine(), 14, TC.woodDk, "left", OPT_LB)
+    local tapLine, hasTap = Hud._v22.GetTapSyncLine()
+    Pix.UiText(nvg, px + 22, py + 68, tapLine, 11.5, hasTap and TC.greenDk or TC.textSub, "left", OPT_L)
+
+    local gy = py + 102
+    Inset(nvg, px + 12, gy, pw - 24, 214)
+    Pix.UiText(nvg, px + 22, gy + 10, "选用书香雅号（即时生效）", 12, TC.amberDk, "left", OPT_LB)
+    local presets = Hud._v22.OutingData.NICK_PRESETS
+    local cw = floor((pw - 44 - 12) / 3)
+    local curNk = State.PlayerNickname()
+    for i = 1, 12 do
+        local name = presets[i]
+        if name then
+            local col = (i - 1) % 3
+            local row = (i - 1) // 3
+            local bx = px + 20 + col * (cw + 6)
+            local by = gy + 34 + row * 43
+            Btn(w, nvg, "npick", i, bx, by, cw, 35, name, (curNk == name) and "buy" or "cream")
+        end
+    end
+
+    local by = py + ph - 54
+    if hasTap then
+        local bw = floor((pw - 32) / 2)
+        Btn(w, nvg, "nusetap", 0, px + 12, by, bw, 42, "恢复Tap昵称", "info")
+        Btn(w, nvg, "close", 0, px + 20 + bw, by, pw - 32 - bw, 42, "完成", "primary")
+    else
+        Btn(w, nvg, "close", 0, px + 12, by, pw - 24, 42, "确定", "primary")
+    end
+    AddHit(w, "panel", 0, px, py, pw, ph)
+end
+function Panels.nickname.click(kind, idx)
+    if kind == "npick" then
+        local name = Hud._v22.OutingData.NICK_PRESETS[idx]
+        if name then
+            State.SetPlayerNickname(name)
+            Hud.Toast("已改名为：" .. name)
+            SaveNow(false)
+        end
+    elseif kind == "nusetap" then
+        State.SetPlayerNickname("")
+        Hud.Toast("已恢复 TapTap 昵称")
+        SaveNow(false)
+    end
 end
 
 function Panels.books.draw(w, nvg, l)
@@ -1641,8 +1857,15 @@ local function SyncRankLocalFallback(note)
             rows[#rows + 1] = { left = "#" .. i .. " 第" .. h.day .. "天", right = "¥" .. h.rev, isMe = (i == 1) }
             if #rows >= 6 then break end
         end
+    elseif rankView.mode == "quiz" then
+        local list = d and d.trophies or {}
+        local bestScore = 0
+        for i = #list, 1, -1 do
+            if (list[i].score or 0) > bestScore then bestScore = list[i].score end
+        end
+        rows[1] = { left = "#1 " .. State.PlayerNickname(), right = bestScore .. "分", isMe = true }
     else
-        rows[1] = { left = "#1 我的书店", right = "¥" .. (d and d.bestRev or 0), isMe = true }
+        rows[1] = { left = "#1 " .. State.PlayerNickname(), right = "¥" .. (d and d.bestRev or 0), isMe = true }
     end
     rankView.status = note or (Save.cloudAvailable and "云端排行加载失败，显示本地记录" or "单机模式：显示本店近期营业记录")
 end
@@ -1663,17 +1886,19 @@ local function TriggerRankFetch()
         local rows = rankView.rows
         for i = #rows, 1, -1 do rows[i] = nil end
         for i, it in ipairs(list or {}) do
+            local dName = (it.name and it.name ~= "") and it.name or ("店长" .. tostring(it.uid or ""))
             rows[i] = {
-                left = (it.isMe and ("#" .. i .. " 我(" .. it.uid .. ")") or ("#" .. i .. " 店长" .. it.uid)),
-                right = "¥" .. it.score,
+                left = "#" .. i .. " " .. (it.isMe and ("我(" .. dName .. ")") or dName),
+                right = (rankView.mode == "quiz") and (tostring(it.score or 0) .. "分") or ("¥" .. tostring(it.score or 0)),
                 isMe = it.isMe,
             }
             if i >= 6 then break end
         end
         if #rows == 0 then
-            SyncRankLocalFallback("今日暂无上榜，快打烊冲榜吧")
+            SyncRankLocalFallback("今日暂无上榜，快去参与冲榜吧")
         else
-            rankView.status = myRank and ("我的排名 #" .. myRank .. " (¥" .. (myScore or 0) .. ")") or "云端实时榜单"
+            local unit = (rankView.mode == "quiz") and "" or "¥"
+            rankView.status = myRank and ("我的排名 #" .. myRank .. " (" .. unit .. (myScore or 0) .. ")") or "云端实时榜单"
         end
     end)
 end
@@ -1722,7 +1947,10 @@ function Panels.settings.draw(w, nvg, l)
         Pix.UiText(nvg, px + 150, py + 228, sv.l2, 13, sv.c2, "left", OPT_L)
 
         Btn(w, nvg, "reset", 0, px + 12, py + 264, 128, 44, "重置存档", "danger")
-        Pix.UiText(nvg, px + 150, py + 278, "拾页书店 v2.1", 13, TC.textSub, "left", OPT_L)
+        Pix.UiText(nvg, px + 150, py + 278, "拾页书店 v2.2", 13, TC.textSub, "left", OPT_L)
+        Inset(nvg, px + 12, py + 320, pw - 24, 52)
+        Pix.UiText(nvg, px + 24, py + 338, Hud._v22.GetNickLine(), 13.5, TC.woodDk, "left", OPT_LB)
+        Btn(w, nvg, "editnick", 0, px + pw - 96, py + 330, 72, 32, "改名", "primary")
         Btn(w, nvg, "close", 0, px + 12, py + ph - 58, pw - 24, 44, "关闭", "cream")
     elseif tabKey == "notice" then
         local iy = py + 68
@@ -1787,10 +2015,11 @@ function Panels.settings.draw(w, nvg, l)
             Btn(w, nvg, "close", 0, px + 12, py + ph - 54, pw - 24, 42, "关闭", "cream")
         end
     else
-        local mw = floor((pw - 24 - 8) / 2)
+        local mw = floor((pw - 36) / 3)
         local my = py + 66
-        Btn(w, nvg, "rkmode", 1, px + 12, my, mw, 34, "今日营业榜", rankView.mode == "daily" and "primary" or "cream")
-        Btn(w, nvg, "rkmode", 2, px + 20 + mw, my, pw - 32 - mw, 34, "历史最佳榜", rankView.mode == "best" and "primary" or "cream")
+        Btn(w, nvg, "rkmode", 1, px + 12, my, mw, 34, "今日营收", rankView.mode == "daily" and "primary" or "cream")
+        Btn(w, nvg, "rkmode", 2, px + 18 + mw, my, mw, 34, "历史最佳", rankView.mode == "best" and "primary" or "cream")
+        Btn(w, nvg, "rkmode", 3, px + 24 + mw * 2, my, pw - 36 - mw * 2, 34, "书海答题", rankView.mode == "quiz" and "primary" or "cream")
         local iy = my + 42
         local ih = ph - 178
         Inset(nvg, px + 12, iy, pw - 24, ih)
@@ -1880,8 +2109,10 @@ function Panels.settings.click(kind, i)
             redeemBuf.msg, redeemBuf.msgCol = desc, TC.wine
             Hud.Toast(desc)
         end
+    elseif kind == "editnick" then
+        Hud.OpenNickname()
     elseif kind == "rkmode" then
-        rankView.mode = (i == 2) and "best" or "daily"
+        rankView.mode = (i == 3 and "quiz") or (i == 2 and "best") or "daily"
         TriggerRankFetch()
     elseif kind == "rkref" then
         TriggerRankFetch()
@@ -2692,6 +2923,8 @@ local function SyncBuildVisibility()
     local on = buildUi.active
     if navBar_ then if on then navBar_:Hide() else navBar_:Show() end end
     if btnBuild_ then if on then btnBuild_:Hide() else btnBuild_:Show() end end
+    if Hud._v22.btnOuting then if on then Hud._v22.btnOuting:Hide() else Hud._v22.btnOuting:Show() end end
+    Hud._v22.SyncSalonVisibility(on, cur, boxFx_, showcase_)
     SyncOpenDayVisibility()
     if buildTopBar_ then if on then buildTopBar_:Show() else buildTopBar_:Hide() end end
     if buildDock_ then if on then buildDock_:Show() else buildDock_:Hide() end end
@@ -3024,6 +3257,36 @@ local function DrawOpenDayFloatingBtn(w, nvg, l)
     Theme.Button(nvg, l.x, l.y, l.w, l.h, "green", "开门营业", false, w.pressed)
 end
 
+local function DrawOutingFloatingBtn(w, nvg, l)
+    if cur or World.buildMode or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return end
+    Hud._v22.SyncOutingBadge()
+    local active = Hud._v22.outingRed
+    local style = active and "green" or "cream"
+    Theme.Button(nvg, l.x, l.y, l.w, l.h, style, nil, false, w.pressed)
+    if not Art.Icon2(nvg, "ic_outing", l.x + 16, l.y + 17, 21, 1) then
+        Theme.Icon(nvg, "ic_books", l.x + 16, l.y + 17, 17)
+    end
+    Pix.UiText(nvg, l.x + 30, l.y + 4, "盛事", 11.5, active and TC.textLt or TC.woodDk, "left", active and OPT_OUTLINE or OPT_LB)
+    Pix.UiText(nvg, l.x + 30, l.y + 19, Hud._v22.outingSub, 9.5, active and TC.textLt or TC.amberDk, "left", active and OPT_OUTLINE or OPT_L)
+    if active then
+        Theme.BadgeRed(nvg, l.x + l.w - 4, l.y + 4, nil, 1)
+    end
+end
+
+Hud._v22.DrawSalonFloatingBtn = function(w, nvg, l)
+    if cur or World.buildMode or (boxFx_ and boxFx_:IsActive()) or (showcase_ and showcase_:IsActive()) then return end
+    if not Hud._v22.Salon.IsSalonDay() then return end
+    Hud._v22.SyncSalonBadge()
+    local style = Hud._v22.salonStyle
+    local lit = (style == "green" or style == "primary")
+    Theme.Button(nvg, l.x, l.y, l.w, l.h, style, nil, false, w.pressed)
+    Pix.UiText(nvg, l.x + l.w * 0.5, l.y + 4, "沙龙", 11.5, lit and TC.textLt or TC.woodDk, "center", lit and OPT_OUTLINE or OPT_CB)
+    Pix.UiText(nvg, l.x + l.w * 0.5, l.y + 19, Hud._v22.salonSub, 9.5, lit and TC.textLt or TC.amberDk, "center", lit and OPT_OUTLINE or OPT_C)
+    if Hud._v22.salonRed then
+        Theme.BadgeRed(nvg, l.x + l.w - 4, l.y + 4, nil, 1)
+    end
+end
+
 local function DrawBuildTopBar(w, nvg, l)
     local b = RefreshBuildUi()
     Theme.Panel(nvg, l.x, l.y, l.w, l.h, 0.96)
@@ -3211,6 +3474,18 @@ function Hud.Build(sceneView)
         pointerEvents = "auto", draw = DrawBuildFloatingBtn, onClick = NavTap(Hud.EnterBuildMode, true),
     }
 
+    Hud._v22.btnOuting = Box {
+        id = "btnOuting", position = "absolute", left = 8, bottom = 12, width = 82, height = 34,
+        pointerEvents = "auto", draw = DrawOutingFloatingBtn, onClick = NavTap(Hud.OpenOuting, true),
+    }
+
+    Hud._v22.btnSalon = Box {
+        id = "btnSalon", position = "absolute", left = 94, bottom = 12, width = 70, height = 34,
+        pointerEvents = "auto", draw = Hud._v22.DrawSalonFloatingBtn, onClick = NavTap(Hud.OpenSalon, true),
+    }
+    Hud._v22.btnSalon:Hide()
+    Hud._v22.lastSalonBtnVis = false
+
     btnOpenDay_ = Box {
         id = "btnOpenDay", position = "absolute", right = 96, bottom = 12, width = 94, height = 34,
         pointerEvents = "auto", draw = DrawOpenDayFloatingBtn,
@@ -3288,6 +3563,8 @@ function Hud.Build(sceneView)
                     Box { id = "guideBox",  position = "absolute", left = 0, right = 0, top = 0,  bottom = 0,  draw = DrawGuideBox },
                     btnOpenDay_,
                     btnBuild_,
+                    Hud._v22.btnOuting,
+                    Hud._v22.btnSalon,
                     buildTopBar_,
                     buildAction_,
                 },
@@ -3393,6 +3670,7 @@ function Hud.Tick(dt)
         Hud.Toast("晋升 " .. lv .. "星书店！")
     end
     SyncOpenDayVisibility()
+    Hud._v22.SyncSalonVisibility(buildUi.active, cur, boxFx_, showcase_)
     SyncPause()
 end
 

@@ -14,16 +14,51 @@ State.pendingLevelUp = nil -- 刚升级到的等级（Showcase / Hud 读取后�
 
 local SHELF_COUNT = 17     -- 最多 14 书架 + 3 展书台
 local CABINET_COUNT = 4    -- 典藏展柜最多 4 座
+local TROPHY_CASE_COUNT = 2 -- 荣誉奖杯柜最多 2 座
+local MERCH_RACK_COUNT = 2  -- 文创精品架最多 2 座
+local MERCH_RACK_SLOTS = 6  -- 每座文创架 6 格
 local SEAT_COUNT = 8       -- 阅读桌椅最多 4 组 × 2 席
 local SLOTS_PER_SHELF = 4
 local MAX_SLOTS_PER_SHELF = 12
 local MAX_CAB_SLOTS = 8
 State.SHELF_COUNT = SHELF_COUNT
 State.CABINET_COUNT = CABINET_COUNT
+State.TROPHY_CASE_COUNT = TROPHY_CASE_COUNT
+State.MERCH_RACK_COUNT = MERCH_RACK_COUNT
+State.MERCH_RACK_SLOTS = MERCH_RACK_SLOTS
 State.SEAT_COUNT = SEAT_COUNT
 State.SLOTS_PER_SHELF = SLOTS_PER_SHELF
 State.MAX_SLOTS_PER_SHELF = MAX_SLOTS_PER_SHELF
 State.MAX_CAB_SLOTS = MAX_CAB_SLOTS
+
+State._tapNickname = nil
+function State.SetTapNickname(name)
+    if type(name) == "string" and name ~= "" then
+        State._tapNickname = name
+    end
+end
+
+function State.PlayerNickname()
+    local d = State.data
+    local custom = d and d.playerName
+    if type(custom) == "string" and custom ~= "" then
+        return custom
+    end
+    if type(State._tapNickname) == "string" and State._tapNickname ~= "" then
+        return State._tapNickname
+    end
+    return "拾页店长"
+end
+
+function State.SetPlayerNickname(name)
+    local d = State.data
+    if not d then return false end
+    if type(name) ~= "string" then name = "" end
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+    d.playerName = name
+    State.Touch()
+    return true
+end
 
 local function Touch()
     State.version = State.version + 1
@@ -197,6 +232,9 @@ local bonusCache = {
     titleMsIdx = 0,
     rareMsIdx = 0,
     milestoneDesc = "收齐15部 售价+5%",
+    trophySpawn = 0,
+    trophyCount = 0,
+    salonSpawn = 0,
 }
 for g = 1, #Config.GENRES do
     bonusCache.titleTotal[g] = 0
@@ -211,6 +249,11 @@ end
 
 local seenTitles = {}
 local seenRareTitles = {}
+function State.HasCollectedTitle(titleId)
+    State.Bonuses()
+    return seenTitles[titleId] == true
+end
+
 function State.ActiveDecor()
     local d = State.data
     local id = d and d.decor and d.decor.active or "classic"
@@ -337,6 +380,32 @@ function State.Bonuses()
         for k, val in pairs(dec.buff) do
             bonusCache[k] = (bonusCache[k] or 0) + val
         end
+    end
+
+    -- 外出参赛奖杯加成（金/银/铜杯与奖牌提升全店客流，上限 +18%）
+    local tSpawn = 0
+    local trophies = d.trophies or {}
+    for i = 1, #trophies do
+        local tier = trophies[i] and trophies[i].tier
+        if tier == "gold" then
+            tSpawn = tSpawn + 0.03
+        elseif tier == "silver" then
+            tSpawn = tSpawn + 0.02
+        elseif tier == "bronze" then
+            tSpawn = tSpawn + 0.015
+        else
+            tSpawn = tSpawn + 0.01
+        end
+    end
+    tSpawn = math.min(0.18, tSpawn)
+    bonusCache.trophySpawn = tSpawn
+    bonusCache.trophyCount = #trophies
+    bonusCache.spawn = bonusCache.spawn + tSpawn
+    if d.salon and d.salon.day == d.day and d.salon.themeId and not d.salon.skipped and not d.salon.settled then
+        bonusCache.salonSpawn = 0.25
+        bonusCache.spawn = bonusCache.spawn + 0.25
+    else
+        bonusCache.salonSpawn = 0
     end
     local dScore = State.DecorScore()
     local dBonus = math.min(0.25, dScore * 0.004)
@@ -506,6 +575,34 @@ function State.NewData()
         pendingEvents = {},
         eventDayTriggered = false,
         eventTrafficCut = 0,
+        playerName = "",
+        trophies = {},
+        merchInv = {},
+        merchRacks = {
+            { "", "", "", "", "", "" },
+            { "", "", "", "", "", "" },
+        },
+        merchCol = {},
+        outing = {
+            playedDays = {},
+            quizEd = 0,
+            merchEd = 0,
+            fairEd = 0,
+            tickets = 0,
+            ticketDay = 0,
+            boughtTicketsDay = 0,
+            boughtTicketsCnt = 0,
+        },
+        salon = {
+            day = 0,
+            themeId = nil,
+            skipped = false,
+            settled = false,
+            seated = 0,
+            chats = 0,
+            totalHosted = 0,
+            lastResult = nil,
+        },
     }
     for i = 1, SHELF_COUNT do
         local slots = {}
@@ -982,6 +1079,89 @@ function State.Load(tbl)
     d.eventDayTriggered = (tbl.eventDayTriggered == true)
     d.eventTrafficCut = Clamp(num(tbl.eventTrafficCut, 0), 0, 0.5)
 
+    d.playerName = (type(tbl.playerName) == "string") and tbl.playerName or ""
+    d.trophies = {}
+    if type(tbl.trophies) == "table" then
+        for _, tr in ipairs(tbl.trophies) do
+            if type(tr) == "table" and type(tr.tier) == "string" then
+                d.trophies[#d.trophies + 1] = {
+                    id = int(tr.id, #d.trophies + 1),
+                    edition = int(tr.edition, 1),
+                    eventId = type(tr.eventId) == "string" and tr.eventId or "quiz",
+                    eventName = type(tr.eventName) == "string" and tr.eventName or "书海争锋",
+                    rank = int(tr.rank, 1),
+                    tier = tr.tier,
+                    correct = int(tr.correct, 0),
+                    total = int(tr.total, 10),
+                    score = int(tr.score, 0),
+                    day = int(tr.day, d.day),
+                    playerName = type(tr.playerName) == "string" and tr.playerName or "拾页店长",
+                }
+            end
+        end
+    end
+
+    d.merchInv = {}
+    if type(tbl.merchInv) == "table" then
+        for k, n in pairs(tbl.merchInv) do
+            if type(k) == "string" and k:match("^%d+:%d+$") and type(n) == "number" and n > 0 then
+                d.merchInv[k] = math.floor(n)
+            end
+        end
+    end
+
+    if type(tbl.merchRacks) == "table" then
+        for i = 1, MERCH_RACK_COUNT do
+            local src = tbl.merchRacks[i] or tbl.merchRacks[tostring(i)]
+            if type(src) == "table" then
+                for s = 1, MERCH_RACK_SLOTS do
+                    local k = src[s]
+                    if type(k) == "string" and k:match("^%d+:%d+$") then
+                        d.merchRacks[i][s] = k
+                    end
+                end
+            end
+        end
+    end
+
+    d.merchCol = {}
+    if type(tbl.merchCol) == "table" then
+        for k, v in pairs(tbl.merchCol) do
+            if v == true and (type(k) == "string" or type(k) == "number") then
+                d.merchCol[tostring(k)] = true
+            end
+        end
+    end
+
+    if type(tbl.outing) == "table" then
+        local ot = tbl.outing
+        d.outing.quizEd = math.max(0, int(ot.quizEd, 0))
+        d.outing.merchEd = math.max(0, int(ot.merchEd, 0))
+        d.outing.fairEd = math.max(0, int(ot.fairEd, 0))
+        d.outing.tickets = math.max(0, int(ot.tickets, 0))
+        d.outing.ticketDay = math.max(0, int(ot.ticketDay, 0))
+        d.outing.boughtTicketsDay = math.max(0, int(ot.boughtTicketsDay, 0))
+        d.outing.boughtTicketsCnt = math.max(0, int(ot.boughtTicketsCnt, 0))
+        if type(ot.playedDays) == "table" then
+            for dk, dv in pairs(ot.playedDays) do
+                if dv == true then
+                    d.outing.playedDays[tostring(dk)] = true
+                end
+            end
+        end
+    end
+    if type(tbl.salon) == "table" then
+        local sl = tbl.salon
+        d.salon.day = math.max(0, int(sl.day, 0))
+        d.salon.themeId = type(sl.themeId) == "string" and sl.themeId or nil
+        d.salon.skipped = sl.skipped == true
+        d.salon.settled = sl.settled == true
+        d.salon.seated = math.max(0, int(sl.seated, 0))
+        d.salon.chats = math.max(0, int(sl.chats, 0))
+        d.salon.totalHosted = math.max(0, int(sl.totalHosted, 0))
+        d.salon.lastResult = type(sl.lastResult) == "string" and sl.lastResult or nil
+    end
+
     State.data = d
     State.pendingLevelUp = nil
     Map.ApplyLayout(d.layout, d.zones)
@@ -1094,6 +1274,33 @@ function State.Serialize(extraBooks)
             discount = mi.discount, bought = mi.bought == true,
         }
     end
+    local trophies = {}
+    for i, tr in ipairs(d.trophies or {}) do
+        trophies[i] = {
+            id = tr.id, edition = tr.edition, eventId = tr.eventId, eventName = tr.eventName,
+            rank = tr.rank, tier = tr.tier, correct = tr.correct, total = tr.total,
+            score = tr.score, day = tr.day, playerName = tr.playerName,
+        }
+    end
+    local merchInv, merchCol, merchRacks = {}, {}, {}
+    for k, n in pairs(d.merchInv or {}) do
+        if n and n > 0 then merchInv[k] = n end
+    end
+    for k, v in pairs(d.merchCol or {}) do
+        if v then merchCol[tostring(k)] = true end
+    end
+    for i = 1, MERCH_RACK_COUNT do
+        local src = d.merchRacks and d.merchRacks[i]
+        local row = {}
+        for s = 1, MERCH_RACK_SLOTS do
+            row[s] = (src and src[s]) or ""
+        end
+        merchRacks[i] = row
+    end
+    local playedDays = {}
+    for dk, dv in pairs(d.outing and d.outing.playedDays or {}) do
+        if dv then playedDays[tostring(dk)] = true end
+    end
     return {
         version = Config.SAVE_VERSION,
         savedAt = d.savedAt,
@@ -1145,6 +1352,31 @@ function State.Serialize(extraBooks)
         pendingEvents = d.pendingEvents or {},
         eventDayTriggered = d.eventDayTriggered == true,
         eventTrafficCut = d.eventTrafficCut or 0,
+        playerName = d.playerName or "",
+        trophies = trophies,
+        merchInv = merchInv,
+        merchRacks = merchRacks,
+        merchCol = merchCol,
+        outing = {
+            playedDays = playedDays,
+            quizEd = d.outing and d.outing.quizEd or 0,
+            merchEd = d.outing and d.outing.merchEd or 0,
+            fairEd = d.outing and d.outing.fairEd or 0,
+            tickets = d.outing and d.outing.tickets or 0,
+            ticketDay = d.outing and d.outing.ticketDay or 0,
+            boughtTicketsDay = d.outing and d.outing.boughtTicketsDay or 0,
+            boughtTicketsCnt = d.outing and d.outing.boughtTicketsCnt or 0,
+        },
+        salon = {
+            day = d.salon and d.salon.day or 0,
+            themeId = d.salon and d.salon.themeId or nil,
+            skipped = (d.salon and d.salon.skipped == true) or false,
+            settled = (d.salon and d.salon.settled == true) or false,
+            seated = d.salon and d.salon.seated or 0,
+            chats = d.salon and d.salon.chats or 0,
+            totalHosted = d.salon and d.salon.totalHosted or 0,
+            lastResult = d.salon and d.salon.lastResult or nil,
+        },
     }
 end
 
@@ -1587,6 +1819,39 @@ function State.BagCount(typeId)
     return d and d.furnitureBag and (d.furnitureBag[typeId] or 0) or 0
 end
 
+function State.GiftFurniture(typeId, n)
+    local d = State.data
+    if not d or not d.furnitureBag then return false end
+    d.furnitureBag[typeId] = (d.furnitureBag[typeId] or 0) + (n or 1)
+    Touch()
+    return true
+end
+
+function State.HasTitleOnDisplayOrCollected(titleId)
+    if State.HasCollectedTitle(titleId) then return true end
+    local d = State.data
+    if not d then return false end
+    for i = 1, SHELF_COUNT do
+        local sh = d.shelves and d.shelves[i]
+        if sh then
+            for s = 1, State.ShelfCapacity() do
+                local t = State.ParseKey(sh[s])
+                if t == titleId then return true end
+            end
+        end
+    end
+    for i = 1, CABINET_COUNT do
+        local cab = d.cabinets and d.cabinets[i]
+        if type(cab) == "table" then
+            for s = 1, State.CabinetCapacity() do
+                local t = State.ParseKey(cab[s])
+                if t == titleId then return true end
+            end
+        end
+    end
+    return false
+end
+
 function State.CountOwned(typeId)
     return State.CountPlaced(typeId) + State.BagCount(typeId)
 end
@@ -1637,7 +1902,16 @@ local function AllocBindId(typeId)
             end
         end
     end
-    local cap = (typeId == "read_table") and 4 or ((typeId == "cabinet") and CABINET_COUNT or SHELF_COUNT)
+    local cap = SHELF_COUNT
+    if typeId == "read_table" then
+        cap = 4
+    elseif typeId == "cabinet" then
+        cap = CABINET_COUNT
+    elseif typeId == "trophy_case" then
+        cap = TROPHY_CASE_COUNT
+    elseif typeId == "merch_rack" then
+        cap = MERCH_RACK_COUNT
+    end
     for id = 1, cap do
         if not used[id] then return id end
     end
@@ -1649,7 +1923,8 @@ function State.PlaceNewFurniture(typeId, c, r, rot)
     if not ok then return false, err end
     local d = State.data
     local fromBag = State.BagCount(typeId) > 0
-    local needBind = (typeId == "shelf" or typeId == "book_table" or typeId == "read_table" or typeId == "cabinet")
+    local needBind = (typeId == "shelf" or typeId == "book_table" or typeId == "read_table"
+        or typeId == "cabinet" or typeId == "trophy_case" or typeId == "merch_rack")
     local bindId = needBind and AllocBindId(typeId) or nil
     if needBind and not bindId then return false, "同类家具数量已满" end
 
@@ -1727,6 +2002,18 @@ function State.StoreFurniture(uid)
             State.InvAdd(cab, 1)
             d.cabinets[it.bindId] = { "", "", "", "", "", "", "", "" }
             returnedBooks = returnedBooks + 1
+        end
+    elseif it.type == "merch_rack" and it.bindId then
+        local rack = d.merchRacks and d.merchRacks[it.bindId]
+        if type(rack) == "table" then
+            for s = 1, MERCH_RACK_SLOTS do
+                local mk = rack[s]
+                if mk and mk ~= "" then
+                    d.merchInv[mk] = (d.merchInv[mk] or 0) + 1
+                    rack[s] = ""
+                    returnedBooks = returnedBooks + 1
+                end
+            end
         end
     end
     table.remove(d.layout, idx)

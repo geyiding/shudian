@@ -753,6 +753,143 @@ Shot("86_v21_settings_admin_redeem")
 Hud.CloseModal()
 Hud._SetAdminOverride(nil)
 
+-- 87~92 V22 外出盛事 + 荣誉奖杯柜 + 文创精品架 + 场景融合视觉验收
+local OutingPrev = require("game/Outing")
+State.data.coins = 6000
+State.SetPlayerNickname("风铃纸墨客")
+for i = 1, 10 do State.data.collection[State.MakeKey(i, 2)] = true end
+
+-- 87: 一站到底·书海争锋 答题界面
+State.data.day = 5
+State.data.outing.playedDays = {}
+OutingPrev.OnNewDay(5)
+OutingPrev.StartQuiz(false)
+local qsPrev = OutingPrev.QuizState()
+if qsPrev and qsPrev.questions[1] then
+    qsPrev.questions[1].ownedHint = true
+    qsPrev.questions[1].hintElim = (qsPrev.questions[1].ans % 4) + 1
+end
+Hud.OpenOuting()
+Step(0.20)
+Shot("87_v22_outing_quiz")
+Hud.CloseModal()
+
+-- 88: 文创游园会 九宫翻牌（翻开2张）
+State.data.day = 10
+State.data.outing.tickets = 0
+State.data.outing.ticketDay = 0
+OutingPrev.OnNewDay(10)
+OutingPrev.StartMerchRound()
+OutingPrev.FlipMerchCell(2)
+OutingPrev.FlipMerchCell(5)
+Hud.OpenOuting()
+Step(0.20)
+Shot("88_v22_outing_merch")
+Hud.CloseModal()
+
+-- 89: 城南古籍书会（蒙尘鉴宝）
+State.data.day = 15
+OutingPrev.OnNewDay(15)
+OutingPrev.EnsureFairStalls(true)
+OutingPrev.InspectFairDust(1)
+Hud.OpenOuting()
+Step(0.20)
+Shot("89_v22_outing_fair")
+Hud.CloseModal()
+
+-- 90: 荣誉奖杯陈列墙
+State.data.trophies = {
+    { id = 1, edition = 1, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 1, tier = "gold",   correct = 10, total = 10, score = 1140, day = 5,  playerName = "风铃纸墨客" },
+    { id = 2, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 2, tier = "silver", correct = 9,  total = 10, score = 960,  day = 20, playerName = "风铃纸墨客" },
+    { id = 3, edition = 3, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 3, tier = "bronze", correct = 8,  total = 10, score = 840,  day = 35, playerName = "风铃纸墨客" },
+    { id = 4, edition = 4, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 6, tier = "medal",  correct = 7,  total = 10, score = 710,  day = 50, playerName = "风铃纸墨客" },
+}
+State.Touch()
+Hud.OpenTrophy(1)
+Step(0.20)
+Shot("90_v22_trophy_case")
+Hud.CloseModal()
+
+-- 91: 文创精品架
+State.UnlockZone("east")
+local tcPrevC, tcPrevR = Map.FindAutoSpot(State.data.layout, State.data.zones, "trophy_case", 0)
+if tcPrevC then State.PlaceNewFurniture("trophy_case", tcPrevC, tcPrevR, 0) end
+local mrPrevC, mrPrevR = Map.FindAutoSpot(State.data.layout, State.data.zones, "merch_rack", 0)
+if mrPrevC then State.PlaceNewFurniture("merch_rack", mrPrevC, mrPrevR, 0) end
+Map.ApplyLayout(State.data.layout, State.data.zones)
+OutingPrev.AddMerchToInv(1, 3, 2)
+OutingPrev.AddMerchToInv(2, 2, 2)
+OutingPrev.AddMerchToInv(3, 1, 2)
+OutingPrev.AddMerchToInv(4, 2, 1)
+OutingPrev.AutoFillMerchRack(1)
+Hud.OpenMerch(1)
+Step(0.20)
+Shot("91_v22_merch_rack")
+Hud.CloseModal()
+
+-- 92: 店内场景含奖杯柜、文创架及右侧盛事浮标
+State.data.day = 5
+State.data.outing.playedDays = {}
+OutingPrev.OnNewDay(5)
+World.phase = "open"
+Step(0.20)
+Shot("92_v22_shop_scene")
+
+-- 93: V23 外出答题室外礼堂背景
+State.data.day = 5
+State.data.outing.playedDays = {}
+OutingPrev.OnNewDay(5)
+OutingPrev.StartQuiz(false)
+Hud.OpenOuting()
+Step(0.20)
+Shot("93_v23_outing_quiz_bg")
+Hud.CloseModal()
+
+-- 94: V23 文创游园会室外水岸市集背景
+State.data.day = 10
+State.data.outing.tickets = 0
+State.data.outing.ticketDay = 0
+OutingPrev.OnNewDay(10)
+OutingPrev.StartMerchRound()
+OutingPrev.FlipMerchCell(1)
+Hud.OpenOuting()
+Step(0.20)
+Shot("94_v23_outing_merch_bg")
+Hud.CloseModal()
+
+-- 95: V23 第6天读书沙龙（自愿开启/跳过选择弹窗）
+local SalonPrev = require("game/Salon")
+State.data.day = 6
+State.Touch()
+SalonPrev.OnNewDay(6)
+Hud.OpenSalon()
+Step(0.20)
+Shot("95_v23_salon_modal")
+Hud.CloseModal()
+
+-- 96: V23 读书沙龙开启后，店内落座读客冒出讨论气泡 + 门口立牌
+SalonPrev.Start("novel")
+World.phase = "open"
+Step(0.25)
+-- 确保预览帧中有两位相邻落座读者正在热聊同一部经典小说
+World.customers = {}
+local s1 = Map.seats[1] and Map.seats[1].chair or { 12, 14 }
+local s2 = Map.seats[2] and Map.seats[2].chair or { s1[1] + 2, s1[2] }
+World.customers[1] = {
+    x = s1[1] + 0.5, y = s1[2] + 0.4, c = s1[1], r = s1[2], dir = "down", state = "sit",
+    active = true, moving = false, anim = 0, drinkServed = true, timer = 18, salonChatT = 2.0,
+    say = "主人公的抉择太揪心了", sayT = 3.0, sayTone = "salon",
+    type = Config.CUSTOMER_TYPES[1], pal = { h = 1, s = 1, c = 2, p = 1, a = 2 },
+}
+World.customers[2] = {
+    x = s2[1] + 0.5, y = s2[2] + 0.4, c = s2[1], r = s2[2], dir = "left", state = "sit",
+    active = true, moving = false, anim = 0, drinkServed = true, timer = 18, salonChatT = 2.0,
+    say = "我也最震撼那一章的反转！", sayT = 3.0, sayTone = "salon",
+    type = Config.CUSTOMER_TYPES[3] or Config.CUSTOMER_TYPES[1], pal = { h = 3, s = 1, c = 4, p = 2, a = 4 },
+}
+Shot("96_v23_salon_live_bubbles")
+World.customers = {}
+
 local f = assert(io.open(OUT .. "list.txt", "w"))
 f:write(table.concat(shots, "\n"))
 f:close()

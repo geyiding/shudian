@@ -9,6 +9,8 @@
 
 local Config = require("game/Config")
 local State = require("game/State")
+local Outing = require("game/Outing")
+local Salon = require("game/Salon")
 local Map = require("game/Map")
 local Events = require("game/Events")
 
@@ -197,6 +199,7 @@ local function NewActor()
         x = 0, y = 0, c = 0, r = 0, dir = "down",
         path = nil, pi = 1, moving = false, anim = 0,
         say = nil, sayT = 0, sayTone = "cust",
+        salonChatT = 0, pendingReply = nil, pendingReplyT = 0,
     }
 end
 
@@ -678,6 +681,18 @@ function World.Tap(c, r)
                 Toast("典藏展柜：专展孤本，提升客流与打赏")
             end
         end
+    elseif kind == "trophy_case" then
+        if World.cb.onOpenTrophy then
+            World.cb.onOpenTrophy(ref)
+        else
+            Toast("荣誉奖杯柜：点击查看历届外出获奖履历")
+        end
+    elseif kind == "merch_rack" then
+        if World.cb.onOpenMerch then
+            World.cb.onOpenMerch(ref)
+        else
+            Toast("文创精品架：陈列售卖游园会文创周边")
+        end
     end
 end
 
@@ -758,6 +773,10 @@ local function ChooseBook(cust, intent)
                     end
                     if ok then
                         local score = (ty.genres[title.genre] or 0) * 2 + math.random() * 2
+                        local salonTh = Salon.ActiveTheme()
+                        if salonTh and title.genre == salonTh.genreId then
+                            score = score + 4.5
+                        end
                         if ty.id == "bookworm" or ty.id == "collector" then score = score + quality.id * 2 end
                         if score > bestScore then bestI, bestS, bestScore = i, s, score end
                     end
@@ -855,8 +874,14 @@ local function Spawn()
     cust.timer, cust.patience, cust.patienceMax = 0, 0, 1
     cust.fromCabinet = false
     cust.urged = false
+    cust.salonChatT = 0
+    cust.pendingReply = nil
+    cust.pendingReplyT = 0
 
     local intent = WeightedKey(cust.type.intents)
+    if Salon.IsActive() and intent ~= "read" and FreeSeat() and math.random() < 0.45 then
+        intent = "read"
+    end
     if intent == "read" and not FreeSeat() then
         intent = (cust.type.intents.borrow or 0) > 0 and math.random() < 0.4 and "borrow" or "buy"
     end
@@ -1065,6 +1090,9 @@ local function UpdateCustomer(cust, dt)
             cust.state = "sit"
             cust.dir = seat.face
             cust.urged = false
+            if Salon.IsActive() then
+                Salon.RecordSeated()
+            end
             local menu = State.DrinkMenu(menuBuf)
             if Map.bar and #menu > 0 then
                 cust.drink = Pick(menu).id
@@ -1081,9 +1109,12 @@ local function UpdateCustomer(cust, dt)
                 cust.drink = nil
                 cust.drinkServed = true
                 cust.drinkAssigned = false
-                cust.timer = RandRange(Config.READ_TIME)
+                local readScale = Salon.IsActive() and 1.35 or 1.0
+                cust.timer = RandRange(Config.READ_TIME) * readScale
+                cust.salonChatT = Salon.IsActive() and (1.1 + math.random() * 1.8) or 0
                 SetBubble(cust, nil)
-                SetSay(cust, "安静看会儿书真好", 2.8, "cust")
+                SetSay(cust, Salon.IsActive() and Salon.PickSoloLine(Salon.ActiveTheme().genreId) or "安静看会儿书真好", 2.8, Salon.IsActive() and "salon" or "cust")
+                if Salon.IsActive() then Salon.RecordChat() end
             end
         end
     elseif st == "sit" then
@@ -1098,6 +1129,41 @@ local function UpdateCustomer(cust, dt)
                 SetSay(cust, "饮品怎么还没好呀", 3.0, "warn")
             end
         else
+            if cust.pendingReply then
+                cust.pendingReplyT = cust.pendingReplyT - dt
+                if cust.pendingReplyT <= 0 then
+                    SetSay(cust, cust.pendingReply, 3.2, "salon")
+                    Salon.RecordChat()
+                    cust.pendingReply = nil
+                    cust.salonChatT = 3.2 + math.random() * 2.2
+                end
+            elseif Salon.IsActive() and (not cust.say or cust.sayT <= 0.1) then
+                cust.salonChatT = (cust.salonChatT or 0) - dt
+                if cust.salonChatT <= 0 then
+                    local th = Salon.ActiveTheme()
+                    local gid = th and th.genreId or 1
+                    local partner = nil
+                    for _, other in ipairs(World.customers) do
+                        if other ~= cust and other.state == "sit" and other.drinkServed and not other.pendingReply
+                            and math.abs(other.x - cust.x) <= 4.5 and math.abs(other.y - cust.y) <= 4.5 then
+                            partner = other
+                            break
+                        end
+                    end
+                    if partner and math.random() < 0.55 then
+                        local pair = Salon.PickPairDialogue(gid)
+                        SetSay(cust, pair.a, 3.0, "salon")
+                        partner.pendingReply = pair.b
+                        partner.pendingReplyT = 1.65
+                        cust.salonChatT = 4.6 + math.random() * 2.4
+                        Salon.RecordChat()
+                    else
+                        SetSay(cust, Salon.PickSoloLine(gid), 3.1, "salon")
+                        cust.salonChatT = 3.6 + math.random() * 2.4
+                        Salon.RecordChat()
+                    end
+                end
+            end
             cust.timer = cust.timer - dt
             if cust.timer <= 0 then
                 local got = State.Earn(State.SeatFee(), "seat")
@@ -1170,6 +1236,11 @@ local function CompleteCheckout(head, actor, isManual)
     Sfx("coin", 0.75)
     head.book = nil
     TryCabinetAdmireTip(head)
+    local boughtMerch = Outing.TryCustomerBuyMerch(head)
+    if boughtMerch then
+        World.AddFloat(fx, fy - 0.9, "+" .. boughtMerch.price .. " " .. boughtMerch.name, "gold")
+        Sfx("coin", 0.7)
+    end
     State.AddRep(Config.REP_SERVED)
     State.CountServed(true)
     Leave(head, "happy")
@@ -1255,7 +1326,9 @@ local function CompleteDelivery(cust, actor, isManual)
     World.Emit("coin", cust.x, cust.y - 0.6, 3)
     Sfx("coin", 0.7)
     cust.drinkServed = true
-    cust.timer = RandRange(Config.READ_TIME)
+    local readScale = Salon.IsActive() and 1.35 or 1.0
+    cust.timer = RandRange(Config.READ_TIME) * readScale
+    cust.salonChatT = Salon.IsActive() and (1.1 + math.random() * 1.8) or 0
     SetBubble(cust, nil)
     SetSay(cust, Pick(DRINK_HAPPY_SAYS), 2.4, "cust")
     SetSay(actor, "您的饮品，请慢用！", 2.4, isManual and "player" or "staff")
@@ -1653,6 +1726,7 @@ local function CloseStore()
     local prevRev = (d.dayHistory and d.dayHistory[1]) and d.dayHistory[1].rev or nil
     ClearTransientCustomers()
 
+    local salonRes = Salon.SettleDay()
     local rev = State.TodayRevenue()
     State.RecordDayRevenue(rev)
     local td = d.today
@@ -1680,6 +1754,7 @@ local function CloseStore()
         rep = td.rep or 0,
         served = td.served or 0,
         lost = td.lost or 0,
+        salon = salonRes,
     }
     World.phase = "night"
     World.nightT = 0
@@ -1690,13 +1765,20 @@ end
 
 function World.StartNextDay()
     local returned = State.StartNextDay()
+    Outing.OnNewDay(State.data.day)
+    Salon.OnNewDay(State.data.day)
     World.Reset()
+    local evToday = Outing.TodayEvent(State.data.day)
     local cheapest = Config.BOXES[1].cost
     if State.BooksOnShelves() + State.InvTotal() + #State.data.rentals == 0 and State.data.coins < cheapest then
         for _ = 1, 3 do
             State.InvAdd(State.MakeKey(math.random(1, #Config.TITLES), math.random(1, 2)), 1)
         end
         Toast("老顾客送来3本旧书")
+    elseif evToday then
+        Toast("今日外出盛事：" .. evToday.name .. "！")
+    elseif Salon.IsSalonDay(State.data.day) then
+        Toast("今日可办主题读书沙龙，点左下角选择")
     elseif returned > 0 then
         Toast("借出的书归还了 " .. returned .. " 本")
     end

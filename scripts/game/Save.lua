@@ -30,6 +30,8 @@ Save.cloudBusy = false
 Save.cloudAvailable = false
 Save.status = "boot"        -- boot / checking / ready / cloudfail
 Save.localT, Save.cloudT = 0, 0
+Save.tapNickname = nil      -- 线上读取到的 TapTap 账号昵称（可能为 nil）
+Save.nickCache = {}         -- [tostring(uid)] = nickname
 
 local reqId = 0             -- 云请求序号：看门狗超时后到达的旧回调直接丢弃
 local watchdog = nil        -- { id, t, onTimeout }
@@ -358,12 +360,98 @@ function Save.ResetAll(extraBooks)
     end
 end
 
--- ---------------------------------------------------------------- 排行榜（日营业额 / 历史最高）
+-- ---------------------------------------------------------------- 排行榜与 TapTap 昵称（日营业额 / 历史最高 / 文学竞赛榜）
+Save.BEST_REV_KEY = "shudian_best_rev"
+Save.QUIZ_BEST_KEY = "shudian_quiz_best"
+
+local function NormalizeNickUid(v)
+    if v == nil then return nil end
+    if type(v) == "number" then
+        local iv = math.tointeger(v)
+        if not iv then return nil end
+        v = iv
+    end
+    local s = tostring(v):gsub("%D", "")
+    if s == "" or s == "0" then return nil end
+    return s
+end
+
+function Save.SelfUserId()
+    if clientCloud then
+        local ok, v = pcall(function() return clientCloud.userId end)
+        local s = ok and NormalizeNickUid(v) or nil
+        if s then return s end
+    end
+    if _G.GetUserId then
+        local ok, v = pcall(_G.GetUserId)
+        local s = ok and NormalizeNickUid(v) or nil
+        if s then return s end
+    end
+    if _G.common and _G.common.get_user_id then
+        local ok, v = pcall(_G.common.get_user_id)
+        local s = ok and NormalizeNickUid(v) or nil
+        if s then return s end
+    end
+    return nil
+end
+
+function Save.ResolveNicknames(uidList, onDone)
+    local fn = _G.GetUserNickname
+    local qList = {}
+    local seen = {}
+    for _, raw in ipairs(uidList or {}) do
+        local sid = NormalizeNickUid(raw)
+        if sid and not seen[sid] then
+            seen[sid] = true
+            if Save.nickCache[sid] == nil then
+                qList[#qList + 1] = sid
+            end
+        end
+    end
+    if #qList == 0 or type(fn) ~= "function" then
+        if onDone then onDone(Save.nickCache) end
+        return
+    end
+    local okCall = pcall(fn, {
+        userIds = qList,
+        onSuccess = function(nicknames)
+            for _, info in ipairs(nicknames or {}) do
+                local sid = info and NormalizeNickUid(info.userId)
+                local nk = info and type(info.nickname) == "string" and info.nickname or ""
+                if sid and nk ~= "" then
+                    Save.nickCache[sid] = nk
+                end
+            end
+            if onDone then onDone(Save.nickCache) end
+        end,
+        onError = function()
+            if onDone then onDone(Save.nickCache) end
+        end,
+    })
+    if not okCall and onDone then
+        onDone(Save.nickCache)
+    end
+end
+
+function Save.ResolveSelfNickname(onDone)
+    local sid = Save.SelfUserId()
+    if not sid then
+        if onDone then onDone(Save.tapNickname) end
+        return
+    end
+    Save.ResolveNicknames({ sid }, function(cache)
+        local nk = cache and cache[sid]
+        if type(nk) == "string" and nk ~= "" then
+            Save.tapNickname = nk
+        end
+        if onDone then onDone(Save.tapNickname) end
+    end)
+end
+
 function Save.DailyRevKey()
     local ds = (os and os.date) and os.date("%Y%m%d") or "today"
     return "shudian_rev_" .. ds
 end
-Save.BEST_REV_KEY = "shudian_best_rev"
 
 function Save.SubmitDailyRevenue(rev, bestRev)
     if not clientCloud or not Save.cloudReady then return end
@@ -378,17 +466,26 @@ function Save.SubmitDailyRevenue(rev, bestRev)
     end)
 end
 
--- mode: "daily" | "best"; done(ok, list, myRank, myScore)
-function Save.FetchLeaderboard(mode, done)
+function Save.SubmitQuizScore(score)
+    if not clientCloud or not Save.cloudReady then return end
+    score = math.max(0, math.floor(tonumber(score) or 0))
+    pcall(function()
+        clientCloud:BatchSet()
+            :SetInt(Save.QUIZ_BEST_KEY, score)
+            :Save("一站到底积分", { ok = function() end, error = function() end })
+    end)
+end
+
+local function FetchRankByKey(key, done)
     if not clientCloud then
         if done then done(false, {}) end
         return
     end
-    local key = (mode == "best") and Save.BEST_REV_KEY or Save.DailyRevKey()
     local ok, err = pcall(function()
         clientCloud:GetRankList(key, 0, 10, false, {
             ok = function(rankList)
                 local out = {}
+                local uids = {}
                 local uid = clientCloud.userId
                 for i, item in ipairs(rankList or {}) do
                     local id = item.userId or item.player or i
@@ -396,23 +493,30 @@ function Save.FetchLeaderboard(mode, done)
                     out[i] = {
                         rank = i,
                         uid = id,
+                        nick = Save.nickCache[tostring(id)],
                         score = math.floor(tonumber(sc) or 0),
                         isMe = (uid ~= nil and id == uid),
                     }
+                    uids[#uids + 1] = id
+                end
+                local function Finish(myR, myS)
+                    Save.ResolveNicknames(uids, function(cache)
+                        for i = 1, #out do
+                            local nk = cache and cache[tostring(out[i].uid)]
+                            if nk and nk ~= "" then out[i].nick = nk end
+                        end
+                        if done then done(true, out, myR, myS) end
+                    end)
                 end
                 if uid and clientCloud.GetUserRank then
                     pcall(function()
                         clientCloud:GetUserRank(uid, key, {
-                            ok = function(r, s)
-                                if done then done(true, out, r, s and math.floor(tonumber(s) or 0) or nil) end
-                            end,
-                            error = function()
-                                if done then done(true, out, nil, nil) end
-                            end,
+                            ok = function(r, s) Finish(r, s and math.floor(tonumber(s) or 0) or nil) end,
+                            error = function() Finish(nil, nil) end,
                         })
                     end)
-                elseif done then
-                    done(true, out, nil, nil)
+                else
+                    Finish(nil, nil)
                 end
             end,
             error = function(code, reason)
@@ -425,6 +529,17 @@ function Save.FetchLeaderboard(mode, done)
         print("[Save] 排行榜异常 " .. tostring(err))
         if done then done(false, {}) end
     end
+end
+
+-- mode: "daily" | "best" | "quiz"; done(ok, list, myRank, myScore)
+function Save.FetchLeaderboard(mode, done)
+    local key = Save.DailyRevKey()
+    if mode == "best" then
+        key = Save.BEST_REV_KEY
+    elseif mode == "quiz" then
+        key = Save.QUIZ_BEST_KEY
+    end
+    FetchRankByKey(key, done)
 end
 
 -- ---------------------------------------------------------------- 每帧（dt 已钳制）
