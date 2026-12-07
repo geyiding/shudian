@@ -1,5 +1,5 @@
 -- ============================================================================
--- Outing.lua  V22 外出盛事核心引擎（5日轮换：一站到底 / 文创游园会 / 城南古籍书会）
+-- Outing.lua  V22 外出盛事核心引擎（5日轮换：金羽文会 / 文创游园会 / 城南古籍书会）
 --   + 文创精品架上架/售卖/图鉴加成 + 荣誉奖杯陈列加成
 --   + 严格敏感词合规与低分配热更新缓冲
 -- ============================================================================
@@ -204,7 +204,7 @@ function Outing.TrophyTierInfo(tier)
     return OutingData.TROPHY_TIERS[tier] or OutingData.TROPHY_TIERS.medal
 end
 
--- ---------------------------------------------------------------- 一站到底 · 文学知识竞赛
+-- ---------------------------------------------------------------- 金羽文会 · 文学知识竞赛
 function Outing.QuizState()
     return quizSess
 end
@@ -339,7 +339,7 @@ local function FinishQuiz()
             id = #(d.trophies) + 1,
             edition = ed,
             eventId = "quiz",
-            eventName = "一站到底·书海争锋",
+            eventName = "金羽文会·万卷品答",
             rank = myRank,
             tier = tier,
             correct = quizSess.correct,

@@ -1088,7 +1088,7 @@ function State.Load(tbl)
                     id = int(tr.id, #d.trophies + 1),
                     edition = int(tr.edition, 1),
                     eventId = type(tr.eventId) == "string" and tr.eventId or "quiz",
-                    eventName = type(tr.eventName) == "string" and tr.eventName or "书海争锋",
+                    eventName = (type(tr.eventName) == "string" and tr.eventName ~= "一站到底·书海争锋" and tr.eventName ~= "书海争锋") and tr.eventName or "金羽文会·万卷品答",
                     rank = int(tr.rank, 1),
                     tier = tr.tier,
                     correct = int(tr.correct, 0),

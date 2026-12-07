@@ -9,8 +9,8 @@ local OutingData = {}
 OutingData.EVENTS = {
     {
         id = "quiz",
-        name = "一站到底·书海争锋",
-        short = "一站到底",
+        name = "金羽文会·万卷品答",
+        short = "金羽文会",
         place = "市政大厅礼堂",
         desc = "10 道名著竞速答题，集齐对应图鉴自动触发划错提示！",
     },

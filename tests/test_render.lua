@@ -755,10 +755,10 @@ do
     if tcUid or mrUid then Map.ApplyLayout(State.data.layout, State.data.zones) end
     local savedTrophies9 = State.data.trophies
     State.data.trophies = {
-        { id = 1, edition = 1, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 1, tier = "gold", correct = 10, total = 10, score = 1100, day = 5, playerName = "拾页掌柜" },
-        { id = 2, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 2, tier = "silver", correct = 9, total = 10, score = 920, day = 20, playerName = "拾页掌柜" },
-        { id = 3, edition = 3, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 3, tier = "bronze", correct = 8, total = 10, score = 810, day = 35, playerName = "拾页掌柜" },
-        { id = 4, edition = 4, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 5, tier = "medal", correct = 7, total = 10, score = 680, day = 50, playerName = "拾页掌柜" },
+        { id = 1, edition = 1, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 1, tier = "gold", correct = 10, total = 10, score = 1100, day = 5, playerName = "拾页掌柜" },
+        { id = 2, edition = 2, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 2, tier = "silver", correct = 9, total = 10, score = 920, day = 20, playerName = "拾页掌柜" },
+        { id = 3, edition = 3, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 3, tier = "bronze", correct = 8, total = 10, score = 810, day = 35, playerName = "拾页掌柜" },
+        { id = 4, edition = 4, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 5, tier = "medal", correct = 7, total = 10, score = 680, day = 50, playerName = "拾页掌柜" },
     }
     State.Touch()
     RenderAll("贴图-V22店内陈列", true)
@@ -2437,7 +2437,7 @@ do
 end
 
 -- ============================================================================
--- 24. V22：5日外出盛事轮换 + 一站到底奖杯柜 + 文创游园会精品架 + 古籍书会 + 昵称榜单
+-- 24. V22：5日外出盛事轮换 + 金羽文会奖杯柜 + 文创游园会精品架 + 古籍书会 + 昵称榜单
 -- ============================================================================
 do
     local Outing = require("game/Outing")
@@ -2445,15 +2445,15 @@ do
 
     -- 1) 5 日轮换周期与敏感词清理确认
     assert(Outing.TodayEvent(1) == nil, "第1天不应触发外出盛事")
-    assert(Outing.NextEventInfo(1).daysLeft == 4 and Outing.NextEventInfo(1).event.id == "quiz", "第1天应预告4天后一站到底")
+    assert(Outing.NextEventInfo(1).daysLeft == 4 and Outing.NextEventInfo(1).event.id == "quiz", "第1天应预告4天后金羽文会")
     local ev5, ed5 = Outing.TodayEvent(5)
     local ev10, ed10 = Outing.TodayEvent(10)
     local ev15, ed15 = Outing.TodayEvent(15)
     local ev20, ed20 = Outing.TodayEvent(20)
-    assert(ev5 and ev5.id == "quiz" and ed5 == 1, "第5天应为第1届一站到底")
+    assert(ev5 and ev5.id == "quiz" and ed5 == 1, "第5天应为第1届金羽文会")
     assert(ev10 and ev10.id == "merch" and ed10 == 1, "第10天应为第1届文创游园会")
     assert(ev15 and ev15.id == "fair" and ed15 == 1, "第15天应为第1届城南古籍书会")
-    assert(ev20 and ev20.id == "quiz" and ed20 == 2, "第20天应轮换为第2届一站到底")
+    assert(ev20 and ev20.id == "quiz" and ed20 == 2, "第20天应轮换为第2届金羽文会")
 
     -- 2) TapTap 昵称读取 + 自定义雅号切换 + 排行榜解析
     local savedGetNick = _G.GetUserNickname
@@ -2474,7 +2474,7 @@ do
     State.SetPlayerNickname("风铃纸墨客")
     assert(State.PlayerNickname() == "风铃纸墨客", "手动改名后应显示自定义雅号")
 
-    -- 3) 盛事1：一站到底答题（馆藏提示划错 + 全对颁奖杯 + 赠荣誉奖杯柜 + 客流上限<=18%）
+    -- 3) 盛事1：金羽文会答题（馆藏提示划错 + 全对颁奖杯 + 赠荣誉奖杯柜 + 客流上限<=18%）
     State.data.day = 5
     State.data.coins = 5000
     State.data.trophies = {}
@@ -2491,7 +2491,7 @@ do
     CheckRenderAlloc("V22-答题开场帧", function() RenderAll("", true) end)
 
     local okStart = Outing.StartQuiz(false)
-    assert(okStart, "应成功开启一站到底")
+    assert(okStart, "应成功开启金羽文会")
     local qs = Outing.QuizState()
     if not qs.questions[1].ownedHint then
         State.data.collection[State.MakeKey(qs.questions[1].bookId, 1)] = true
@@ -2519,7 +2519,7 @@ do
     -- 塞满10座冠军金杯验证客流上限不超过 0.18
     for _ = 1, 10 do
         State.data.trophies[#State.data.trophies + 1] = {
-            id = #State.data.trophies + 1, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋",
+            id = #State.data.trophies + 1, edition = 2, eventId = "quiz", eventName = "金羽文会·万卷品答",
             rank = 1, tier = "gold", correct = 10, total = 10, score = 1100, day = 20, playerName = "风铃纸墨客",
         }
     end

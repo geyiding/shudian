@@ -2019,7 +2019,7 @@ function Panels.settings.draw(w, nvg, l)
         local my = py + 66
         Btn(w, nvg, "rkmode", 1, px + 12, my, mw, 34, "今日营收", rankView.mode == "daily" and "primary" or "cream")
         Btn(w, nvg, "rkmode", 2, px + 18 + mw, my, mw, 34, "历史最佳", rankView.mode == "best" and "primary" or "cream")
-        Btn(w, nvg, "rkmode", 3, px + 24 + mw * 2, my, pw - 36 - mw * 2, 34, "书海答题", rankView.mode == "quiz" and "primary" or "cream")
+        Btn(w, nvg, "rkmode", 3, px + 24 + mw * 2, my, pw - 36 - mw * 2, 34, "万卷品答", rankView.mode == "quiz" and "primary" or "cream")
         local iy = my + 42
         local ih = ph - 178
         Inset(nvg, px + 12, iy, pw - 24, ih)

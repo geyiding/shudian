@@ -34,7 +34,7 @@ local cache = {
     slotEd = {},
     slotRank = {},
     detL1 = "暂无赛事奖杯",
-    detL2 = "每逢第5天外出参加「一站到底·书海争锋」赢取",
+    detL2 = "每逢第5天外出参加「金羽文会·万卷品答」赢取",
     detL3 = "",
 }
 for i = 1, PER_PAGE do
@@ -83,12 +83,12 @@ local function SyncCache(cur)
     if selTr then
         local tInfo = Outing.TrophyTierInfo(selTr.tier)
         local tName = tInfo and tInfo.name or "赛事奖杯"
-        cache.detL1 = tName .. " · 第" .. (selTr.edition or 1) .. "届 " .. (selTr.eventName or "书海争锋")
+        cache.detL1 = tName .. " · 第" .. (selTr.edition or 1) .. "届 " .. (selTr.eventName or "金羽文会")
         cache.detL2 = "名次：第" .. (selTr.rank or 1) .. "名 · 答对 " .. (selTr.correct or 0) .. "/" .. (selTr.total or 10) .. " (" .. (selTr.score or 0) .. "分)"
         cache.detL3 = "得主：" .. (selTr.playerName or nick) .. " · 第" .. (selTr.day or 1) .. "天获颁"
     else
         cache.detL1 = "暂无外出赛事奖杯"
-        cache.detL2 = "每逢第5天开启「一站到底」答题竞速"
+        cache.detL2 = "每逢第5天开启「金羽文会」品书竞答"
         cache.detL3 = "前8名可赢奖杯/奖牌并永久提升全店客流"
     end
     return trophies, total, pages, page, sel

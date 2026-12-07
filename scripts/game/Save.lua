@@ -472,7 +472,7 @@ function Save.SubmitQuizScore(score)
     pcall(function()
         clientCloud:BatchSet()
             :SetInt(Save.QUIZ_BEST_KEY, score)
-            :Save("一站到底积分", { ok = function() end, error = function() end })
+            :Save("金羽文会积分", { ok = function() end, error = function() end })
     end)
 end
 

@@ -1,7 +1,7 @@
 -- ============================================================================
 -- OutingModal.lua  V22 外出盛事统一弹窗
 --   * 非盛事日：展示第5/10/15天轮换预告 + 奖杯柜/文创架快捷入口
---   * 一站到底·书海争锋：参赛名牌/15秒竞速答题/馆藏提示划错/16店榜单与颁杯
+--   * 金羽文会·万卷品答：参赛名牌/15秒竞速答题/馆藏提示划错/16店榜单与颁杯
 --   * 文创游园会：九宫格翻牌凑对（2同出精致/3同必出典藏）+ 额外购票（限2张）
 --   * 城南古籍书会：蒙尘鉴宝（拂尘显线索捡漏）+ 书友置换（余本换缺书/周边）
 --   严格每帧零堆分配：文案/折行/按钮文本均按状态版本懒缓存
@@ -50,7 +50,7 @@ for i = 1, 99 do ED_STR[i] = "第" .. i .. "届" end
 local OPT_PREFIX = { "A. ", "B. ", "C. ", "D. " }
 
 local ROTATE_SCHEDULE = {
-    { icon = "trophy_gold", name = "一站到底·书海争锋", cycle = "第5天",  rule = "10题竞速 · 奖杯永久加客流" },
+    { icon = "trophy_gold", name = "金羽文会·万卷品答", cycle = "第5天",  rule = "10题竞速 · 奖杯永久加客流" },
     { icon = "merch_1",     name = "文创游园会",        cycle = "第10天", rule = "九宫翻牌 · 赢12款联名周边" },
     { icon = "ic_outing",   name = "城南古籍书会",      cycle = "第15天", rule = "蒙尘鉴宝 + 余本置换缺书" },
 }
@@ -220,7 +220,7 @@ local function DrawCalendar(w, nvg, l, nextInfo, Frame, Inset, Btn, AddHit)
     AddHit(w, "panel", 0, px, py, pw, ph)
 end
 
--- ---------------------------------------------------------------- 盛事1：一站到底·书海争锋
+-- ---------------------------------------------------------------- 盛事1：金羽文会·万卷品答
 local function DrawQuiz(w, nvg, l, ev, ed, Frame, Inset, Btn, AddHit)
     local qs = Outing.QuizState()
     SyncStaticCache(qs)

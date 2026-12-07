@@ -759,7 +759,7 @@ State.data.coins = 6000
 State.SetPlayerNickname("风铃纸墨客")
 for i = 1, 10 do State.data.collection[State.MakeKey(i, 2)] = true end
 
--- 87: 一站到底·书海争锋 答题界面
+-- 87: 金羽文会·万卷品答 答题界面
 State.data.day = 5
 State.data.outing.playedDays = {}
 OutingPrev.OnNewDay(5)
@@ -799,10 +799,10 @@ Hud.CloseModal()
 
 -- 90: 荣誉奖杯陈列墙
 State.data.trophies = {
-    { id = 1, edition = 1, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 1, tier = "gold",   correct = 10, total = 10, score = 1140, day = 5,  playerName = "风铃纸墨客" },
-    { id = 2, edition = 2, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 2, tier = "silver", correct = 9,  total = 10, score = 960,  day = 20, playerName = "风铃纸墨客" },
-    { id = 3, edition = 3, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 3, tier = "bronze", correct = 8,  total = 10, score = 840,  day = 35, playerName = "风铃纸墨客" },
-    { id = 4, edition = 4, eventId = "quiz", eventName = "一站到底·书海争锋", rank = 6, tier = "medal",  correct = 7,  total = 10, score = 710,  day = 50, playerName = "风铃纸墨客" },
+    { id = 1, edition = 1, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 1, tier = "gold",   correct = 10, total = 10, score = 1140, day = 5,  playerName = "风铃纸墨客" },
+    { id = 2, edition = 2, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 2, tier = "silver", correct = 9,  total = 10, score = 960,  day = 20, playerName = "风铃纸墨客" },
+    { id = 3, edition = 3, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 3, tier = "bronze", correct = 8,  total = 10, score = 840,  day = 35, playerName = "风铃纸墨客" },
+    { id = 4, edition = 4, eventId = "quiz", eventName = "金羽文会·万卷品答", rank = 6, tier = "medal",  correct = 7,  total = 10, score = 710,  day = 50, playerName = "风铃纸墨客" },
 }
 State.Touch()
 Hud.OpenTrophy(1)
